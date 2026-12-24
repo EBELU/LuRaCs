@@ -93,6 +93,7 @@ pub(crate) struct CloseGuardState {
 }
 
 struct AppBuildArgs<'ctx> {
+    async_roi_fitting: bool,
     egui_ctx: Option<&'ctx egui::Context>,
     io_manager: IoManager,
     log_buffer: Arc<LogBuffer>,
@@ -277,7 +278,7 @@ impl EguiApp {
             &persistence_file,
             luracs_core::Keymap::from_overrides(&keybindings),
         );
-        let core = AppCore::new(
+        let mut core = AppCore::new(
             args.settings,
             args.run_manager,
             args.spectrum_manager,
@@ -287,6 +288,9 @@ impl EguiApp {
             Some(theme_manager),
             args.log_buffer,
         );
+        if args.async_roi_fitting {
+            core.enable_async_roi_fitting();
+        }
         Self { core, gui }
     }
 
@@ -310,6 +314,7 @@ impl EguiApp {
             tracing::error!("wgpu render state missing (renderer = Wgpu expected in main.rs)");
         }
         Self::build(AppBuildArgs {
+            async_roi_fitting: true,
             render_state,
             egui_ctx: Some(&cc.egui_ctx),
             settings,
@@ -353,6 +358,7 @@ impl EguiApp {
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
         Self::build(AppBuildArgs {
+            async_roi_fitting: render_state.is_some(),
             render_state,
             egui_ctx: None,
             settings,

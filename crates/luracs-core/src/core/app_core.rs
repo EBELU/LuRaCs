@@ -52,6 +52,11 @@ pub trait Frontend {
 }
 
 impl AppCore {
+    /// Enables non-blocking background ROI peak fitting on the internal [`RoiManager`].
+    pub fn enable_async_roi_fitting(&mut self) {
+        self.roi_manager.enable_async_fitting();
+    }
+
     /// Returns a read-only reference to the file I/O and library manager.
     pub const fn io_manager(&self) -> &IoManager {
         &self.io_manager

@@ -208,11 +208,20 @@ impl RoiManager {
         use_chi2: bool,
     ) {
         match event {
-            AppEvent::Spectrum(
-                SpectrumManagerEvent::SpectrumCreated(name)
-                | SpectrumManagerEvent::SpectrumUpdated(name),
-            ) => {
+            AppEvent::Spectrum(SpectrumManagerEvent::SpectrumCreated(name)) => {
                 self.refit_roi(spectra, Some(name), None, use_chi2);
+            }
+            AppEvent::Spectrum(SpectrumManagerEvent::SpectrumUpdated(name)) => {
+                if self.async_worker.is_some() {
+                    if !self.roi_registry.is_empty()
+                        && spectra.get(name).is_some_and(|spec| spec.show_in_plot)
+                        && let Some(worker) = self.async_worker.as_mut()
+                    {
+                        worker.mark_live_spectrum_dirty(name);
+                    }
+                } else {
+                    self.refit_roi(spectra, Some(name), None, use_chi2);
+                }
             }
             AppEvent::Spectrum(SpectrumManagerEvent::SpectrumRenamed { old_name, new_name }) => {
                 self.rename_owner_spectrum(old_name, new_name);

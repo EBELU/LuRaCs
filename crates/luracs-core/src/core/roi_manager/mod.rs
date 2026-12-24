@@ -4,6 +4,7 @@
 //! its registry) and writes resolved per-spectrum fits onto each [`Spectrum::rois`],
 //! emitting [`RoiManagerEvent`]s for frontends.
 
+mod async_worker;
 mod curves;
 mod dispatch;
 mod fitting;
@@ -11,6 +12,8 @@ mod fitting;
 mod tests;
 
 pub use curves::EvaluatedRoiGroupCurve;
+
+use self::async_worker::AsyncRoiFitWorker;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
@@ -39,6 +42,7 @@ type RoiGroupBuckets = (Vec<(String, f64, f64)>, Vec<String>);
 /// ```
 #[derive(Debug)]
 pub struct RoiManager {
+    async_worker: Option<AsyncRoiFitWorker>,
     events: VecDeque<RoiManagerEvent>,
     optimizer_integrate_bins: bool,
     optimizer_max_iter: usize,
@@ -206,6 +210,17 @@ impl RoiManager {
         self.events.push_back(ev);
     }
 
+    /// Enables non-blocking background ROI peak fitting with coalesced live updates.
+    ///
+    /// Interactive frontends (such as `luracs-egui`) call this at startup so
+    /// nonlinear peak fitting never stalls the UI thread. Headless and unit-test
+    /// callers remain synchronous by default.
+    pub fn enable_async_fitting(&mut self) {
+        if self.async_worker.is_none() {
+            self.async_worker = Some(AsyncRoiFitWorker::spawn());
+        }
+    }
+
     /// Returns all resolved ROI entries for `tag` paired with each owning spectrum name.
     #[must_use]
     pub fn get_data_from_roi<'spec>(
@@ -256,6 +271,14 @@ impl RoiManager {
         &self.roi_groupings
     }
 
+    /// Returns whether any asynchronous background ROI fits are queued or in flight.
+    #[must_use]
+    pub fn has_pending_async_fits(&self) -> bool {
+        self.async_worker
+            .as_ref()
+            .is_some_and(AsyncRoiFitWorker::has_pending)
+    }
+
     fn insert_roi_entry(&mut self, spec: NewRoi) -> String {
         let tag = format!("ROI_{}", self.roi_counter);
         self.roi_counter = self.roi_counter.saturating_add(1);
@@ -301,6 +324,7 @@ impl RoiManager {
     pub fn new() -> Self {
         let opt = crate::settings::Optimizer::default();
         Self {
+            async_worker: None,
             events: VecDeque::new(),
             optimizer_integrate_bins: opt.integrate_bins,
             optimizer_max_iter: opt.max_iter,

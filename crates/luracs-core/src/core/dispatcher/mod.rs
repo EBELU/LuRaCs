@@ -267,6 +267,8 @@ impl EventDispatcher {
         self.dispatch_command_batch(&mut ctx, load_calibration);
 
         // 2. Ingest asynchronous events from background sources and manager outboxes.
+        ctx.roi_mgr
+            .poll_background_fits(&mut ctx.spectrum_mgr.spectrum_registry, ctx.use_chi2);
         self.event_inbox
             .extend(ctx.run_mgr.poll().into_iter().map(AppEvent::Run));
         self.event_inbox

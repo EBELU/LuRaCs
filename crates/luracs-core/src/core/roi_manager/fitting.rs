@@ -1,6 +1,8 @@
 //! Nonlinear peak fitting, per-spectrum ROI evaluation, and fit result construction.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use luracs_domain::{Roi, Spectrum, SpectrumData};
 use luracs_numerics::{
@@ -10,6 +12,7 @@ use luracs_numerics::{
 use serde_json::{Map, Value};
 
 use super::RoiManager;
+use super::async_worker::AsyncFitJob;
 
 struct ResultRoiContext<'ctx> {
     bkg_type: BkgType,
@@ -21,6 +24,113 @@ struct ResultRoiContext<'ctx> {
 }
 
 impl RoiManager {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "packages owned snapshot of spectrum and ROI group state for the background worker"
+    )]
+    fn enqueue_async_fit(
+        &mut self,
+        spectrum: &mut Spectrum,
+        x_axis: Vec<f64>,
+        fg_y_axis: Option<Vec<f64>>,
+        first: &Roi,
+        tags: Vec<String>,
+        bounds: Vec<(f64, f64)>,
+        group_bounds: (f64, f64),
+        per_counts: Vec<f64>,
+        meta_data: Map<String, Value>,
+        optimizer_use_chi2_weight: bool,
+    ) {
+        let Some(fg) = spectrum.foreground.as_ref() else {
+            return;
+        };
+        let fg_live_time = effective_live_time(fg);
+        let missing_any = tags.iter().any(|tag| !spectrum.rois.contains_key(tag));
+        if missing_any {
+            let roi_list: Vec<&Roi> = tags
+                .iter()
+                .filter_map(|tag| self.roi_registry.get(tag))
+                .collect();
+            let unfitted = build_unfitted_results(
+                &roi_list,
+                &spectrum.name,
+                group_bounds,
+                fg_live_time,
+                Some(&per_counts),
+                &meta_data,
+            );
+            self.commit_results(spectrum, unfitted);
+        }
+        let fg_y_axis = fg_y_axis.unwrap_or_else(|| {
+            spectrum
+                .get_foreground(false, false)
+                .map_or_else(Vec::new, |arr| arr.to_vec())
+        });
+        let (bg_y_axis, bg_live_time) = if self.spectrum_is_bkg_sub {
+            let bg = spectrum
+                .get_background(false, false)
+                .map(|arr| arr.to_vec());
+            let bg_lt = spectrum.background.as_ref().map(effective_live_time);
+            (bg, bg_lt)
+        } else {
+            (None, None)
+        };
+
+        let bkg_est_channels = usize::try_from(first.bkg_est_channels).unwrap_or(0);
+        let continuum_mode = match (first.fit_type, first.bkg_type, first.weighting) {
+            (FitType::Hypermet, _, _)
+            | (_, BkgType::Stepped, _)
+            | (_, _, RoiWeighting::PoissonCash) => ContinuumMode::Joint,
+            _ => ContinuumMode::FlankLocked,
+        };
+        let options = PeakFitOptions {
+            fit_type: first.fit_type,
+            weighting: first.weighting,
+            scale_covar_chi2: optimizer_use_chi2_weight,
+            bkg_type: first.bkg_type,
+            bkg_est_channels,
+            continuum_mode,
+            max_iter: self.optimizer_max_iter,
+            tolerance: self.optimizer_tolerance,
+            sigma_prior: None,
+            integrate_bins: self.optimizer_integrate_bins,
+        };
+        let group_key = tags.join("|");
+
+        if let Some(worker) = self.async_worker.as_mut() {
+            worker.submit(AsyncFitJob {
+                bg_live_time,
+                bg_y_axis,
+                bounds,
+                cancel: Arc::new(AtomicBool::new(false)),
+                fg_live_time,
+                fg_y_axis,
+                generation: 0,
+                group_bounds,
+                group_key,
+                meta_data,
+                options,
+                per_counts,
+                spectrum_name: spectrum.name.clone(),
+                tags,
+                x_axis,
+            });
+        }
+    }
+
+    fn eval_meta_data(&self, optimizer_use_chi2_weight: bool) -> Map<String, Value> {
+        let mut meta_data = Map::new();
+        meta_data.insert(
+            "background_subtracted".into(),
+            Value::Bool(self.spectrum_is_bkg_sub),
+        );
+        meta_data.insert(
+            "chi2_weighted_err".into(),
+            Value::Bool(optimizer_use_chi2_weight),
+        );
+        meta_data
+    }
+
     fn eval_roi(
         &mut self,
         spectrum: &mut Spectrum,
@@ -32,20 +142,7 @@ impl RoiManager {
         };
         let fg_live_time = effective_live_time(fg_ref);
 
-        // Materialize group members in deterministic ascending-bound order
-        // (`HashSet` iteration order is randomized across instances).
-        let mut roi_list: Vec<&Roi> = roi_group
-            .iter()
-            .filter_map(|tag| self.roi_registry.get(tag))
-            .collect();
-        roi_list.sort_by(|lhs, rhs| {
-            lhs.roi_bound
-                .0
-                .total_cmp(&rhs.roi_bound.0)
-                .then_with(|| lhs.roi_bound.1.total_cmp(&rhs.roi_bound.1))
-                .then_with(|| lhs.tag.cmp(&rhs.tag))
-        });
-
+        let roi_list = self.sorted_group_rois(roi_group);
         let Some(&first) = roi_list.first() else {
             return;
         };
@@ -63,16 +160,7 @@ impl RoiManager {
         // NOTE: Group-wide fit settings (`fit_type`, `bkg_type`, `weighting`, `bkg_est_channels`)
         // are kept identical across members by `update_roi_settings`, so `first` is representative.
         let fit_type = first.fit_type;
-
-        let mut meta_data = Map::new();
-        meta_data.insert(
-            "background_subtracted".into(),
-            Value::Bool(self.spectrum_is_bkg_sub),
-        );
-        meta_data.insert(
-            "chi2_weighted_err".into(),
-            Value::Bool(optimizer_use_chi2_weight),
-        );
+        let meta_data = self.eval_meta_data(optimizer_use_chi2_weight);
 
         // Special case: bkg_sub requested but this spectrum has no bg.
         if spectrum.background.is_none() && self.spectrum_is_bkg_sub {
@@ -108,7 +196,27 @@ impl RoiManager {
         } else {
             32.0_f64
         };
-        let fit_list: Vec<Option<Fit>> = if total > min_counts && fit_type != FitType::None {
+        let wants_fit = total > min_counts && fit_type != FitType::None;
+
+        if wants_fit && self.async_worker.is_some() {
+            let tags: Vec<String> = roi_list.iter().map(|roi| roi.tag.clone()).collect();
+            let first_cloned = first.clone();
+            self.enqueue_async_fit(
+                spectrum,
+                x_axis,
+                fg_y_axis,
+                &first_cloned,
+                tags,
+                bounds,
+                (group_min, group_max),
+                per_counts,
+                meta_data,
+                optimizer_use_chi2_weight,
+            );
+            return;
+        }
+
+        let fit_list: Vec<Option<Fit>> = if wants_fit {
             self.fit_roi_group(
                 spectrum,
                 &x_axis,
@@ -272,6 +380,66 @@ impl RoiManager {
             .collect()
     }
 
+    /// Drains completed background ROI fits onto `spectra` and dispatches any
+    /// throttled live-spectrum refits whose interval has elapsed.
+    pub fn poll_background_fits(
+        &mut self,
+        spectra: &mut HashMap<String, Spectrum>,
+        optimizer_use_chi2_weight: bool,
+    ) {
+        let completed = match self.async_worker.as_mut() {
+            Some(worker) => worker.drain_completed(),
+            None => return,
+        };
+
+        for outcome in completed {
+            let Some(spectrum) = spectra.get_mut(&outcome.spectrum_name) else {
+                continue;
+            };
+            let roi_list: Vec<&Roi> = outcome
+                .tags
+                .iter()
+                .filter_map(|tag| self.roi_registry.get(tag))
+                .collect();
+            if roi_list.len() != outcome.tags.len() || roi_list.is_empty() {
+                continue;
+            }
+            let results = if outcome.fit_list.len() == roi_list.len()
+                && outcome.fit_list.iter().any(Option::is_some)
+            {
+                build_fitted_results(
+                    &roi_list,
+                    &spectrum.name,
+                    outcome.group_bounds,
+                    outcome.fg_live_time,
+                    &outcome.per_counts,
+                    &outcome.fit_list,
+                    &outcome.meta_data,
+                )
+            } else {
+                build_unfitted_results(
+                    &roi_list,
+                    &spectrum.name,
+                    outcome.group_bounds,
+                    outcome.fg_live_time,
+                    Some(&outcome.per_counts),
+                    &outcome.meta_data,
+                )
+            };
+            self.commit_results(spectrum, results);
+        }
+
+        let due_spectra = match self.async_worker.as_mut() {
+            Some(worker) => worker.take_due_live_spectra(),
+            None => Vec::new(),
+        };
+        for name in due_spectra {
+            if spectra.get(&name).is_some_and(|spec| spec.show_in_plot) {
+                self.refit_roi(spectra, Some(&name), None, optimizer_use_chi2_weight);
+            }
+        }
+    }
+
     /// Refits one or all ROI groups on one or all spectra without recomputing overlap groupings.
     pub fn refit_roi(
         &mut self,
@@ -297,6 +465,9 @@ impl RoiManager {
             let Some(spectrum) = spectra.get_mut(&name) else {
                 continue;
             };
+            if self.async_worker.is_some() && !spectrum.show_in_plot {
+                continue;
+            }
             let mut updated: HashSet<String> = HashSet::new();
 
             for tag in &tags {
@@ -328,6 +499,23 @@ impl RoiManager {
                 self.eval_roi(spectrum, &group, optimizer_use_chi2_weight);
             }
         }
+    }
+
+    fn sorted_group_rois(&self, roi_group: &HashSet<String>) -> Vec<&Roi> {
+        // Materialize group members in deterministic ascending-bound order
+        // (`HashSet` iteration order is randomized across instances).
+        let mut roi_list: Vec<&Roi> = roi_group
+            .iter()
+            .filter_map(|tag| self.roi_registry.get(tag))
+            .collect();
+        roi_list.sort_by(|lhs, rhs| {
+            lhs.roi_bound
+                .0
+                .total_cmp(&rhs.roi_bound.0)
+                .then_with(|| lhs.roi_bound.1.total_cmp(&rhs.roi_bound.1))
+                .then_with(|| lhs.tag.cmp(&rhs.tag))
+        });
+        roi_list
     }
 
     /// Evaluates one or all ROIs across one or all spectra using current groupings.
@@ -371,6 +559,9 @@ impl RoiManager {
             let Some(spectrum) = spectra.get_mut(&name) else {
                 continue;
             };
+            if self.async_worker.is_some() && !spectrum.show_in_plot {
+                continue;
+            }
             let mut updated: HashSet<String> = HashSet::new();
 
             for tag in &tags {

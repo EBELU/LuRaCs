@@ -574,3 +574,65 @@ fn roi_manager_settings_fitting_and_events() {
     assert_eq!(mgr.registry().len(), 1);
     assert_ne!(mgr.drain_events().len(), 0);
 }
+
+#[test]
+fn async_fitting_commits_fit_and_skips_hidden_spectra() {
+    let x_vals: Vec<f64> = (0_u32..200_u32).map(f64::from).collect();
+    let y_vals: Vec<f64> = x_vals
+        .iter()
+        .map(|&x_val| {
+            let z_score = (x_val - 100.0_f64) / 6.0_f64;
+            500.0_f64.mul_add((-0.5_f64 * z_score * z_score).exp(), 15.0_f64)
+        })
+        .collect();
+    let visible_spec = spectrum_from("vis", x_vals.clone(), y_vals.clone(), 10.0_f64);
+    let mut hidden_spec = spectrum_from("hid", x_vals, y_vals, 10.0_f64);
+    hidden_spec.show_in_plot = false;
+
+    let mut spectra = HashMap::from([
+        ("vis".to_owned(), visible_spec),
+        ("hid".to_owned(), hidden_spec),
+    ]);
+
+    let mut mgr = RoiManager::new();
+    mgr.enable_async_fitting();
+
+    let mut roi = NewRoi::new(75.0_f64, 125.0_f64);
+    roi.fit_type = FitType::Gaussian;
+    roi.bkg_type = BkgType::Linear;
+    let tags = mgr.add_and_fit_rois([roi], &mut spectra, true);
+    let tag = tags.first().expect("tag created");
+
+    // Unfitted entry is committed immediately on visible spectrum; hidden spectrum is skipped.
+    assert!(
+        spectra
+            .get("vis")
+            .is_some_and(|spec| spec.rois.contains_key(tag))
+    );
+    assert!(
+        spectra
+            .get("hid")
+            .is_some_and(|spec| !spec.rois.contains_key(tag))
+    );
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        mgr.poll_background_fits(&mut spectra, true);
+        if spectra
+            .get("vis")
+            .and_then(|spec| spec.rois.get(tag))
+            .is_some_and(|entry| entry.fit.is_some())
+        {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+
+    let fitted = spectra
+        .get("vis")
+        .and_then(|spec| spec.rois.get(tag))
+        .and_then(|entry| entry.fit.as_ref())
+        .expect("async worker should commit converged fit");
+    assert!((fitted.mu() - 100.0_f64).abs() < 1.0_f64);
+    assert!(!mgr.has_pending_async_fits());
+}
