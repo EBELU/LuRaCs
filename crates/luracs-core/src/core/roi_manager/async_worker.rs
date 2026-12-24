@@ -1,10 +1,10 @@
-//! Background ROI peak-fitting worker with generation-based cancellation
-//! and live-spectrum refit coalescing.
+//! Background ROI peak-fitting worker with generation-based cancellation,
+//! a keyed latest-only job mailbox, and live-spectrum refit coalescing.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,8 @@ use serde_json::{Map, Value};
 
 /// Minimum interval between background refit dispatches for live `SpectrumUpdated` ticks.
 const LIVE_REFIT_MIN_INTERVAL: Duration = Duration::from_millis(500);
+
+type JobKey = (String, String);
 
 /// Snapshot of a single `(spectrum, roi_group)` fitting request sent to the worker thread.
 pub(super) struct AsyncFitJob {
@@ -46,15 +48,88 @@ pub(super) struct AsyncFitOutcome {
     pub(super) tags: Vec<String>,
 }
 
-/// Single-worker background ROI fitter with per-`(spectrum, group)` cancellation
-/// and coalesced throttling for high-rate live `SpectrumUpdated` events.
+/// Keyed latest-only mailbox shared between the UI thread and worker thread.
+///
+/// Overwriting an entry for `(spectrum, group)` immediately drops the superseded
+/// `AsyncFitJob` (freeing its cloned `x_axis`/`fg_y_axis` buffers) instead of
+/// letting stale snapshots pile up in an unbounded queue.
+struct JobMailbox {
+    condvar: Condvar,
+    state: Mutex<MailboxState>,
+}
+
+struct MailboxState {
+    closed: bool,
+    pending: BTreeMap<JobKey, AsyncFitJob>,
+}
+
+impl JobMailbox {
+    fn close(&self) {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.closed = true;
+        guard.pending.clear();
+        drop(guard);
+        self.condvar.notify_all();
+    }
+
+    const fn new() -> Self {
+        Self {
+            condvar: Condvar::new(),
+            state: Mutex::new(MailboxState {
+                closed: false,
+                pending: BTreeMap::new(),
+            }),
+        }
+    }
+
+    fn pop_blocking(&self) -> Option<AsyncFitJob> {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loop {
+            if let Some((_, job)) = guard.pending.pop_first() {
+                return Some(job);
+            }
+            if guard.closed {
+                return None;
+            }
+            guard = self
+                .condvar
+                .wait(guard)
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        }
+    }
+
+    fn push(&self, key: JobKey, job: AsyncFitJob) -> bool {
+        let mut guard = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.closed {
+            return false;
+        }
+        // Overwrite and immediately drop any superseded queued job for the same key.
+        let superseded = guard.pending.insert(key, job);
+        drop(guard);
+        drop(superseded);
+        self.condvar.notify_one();
+        true
+    }
+}
+
+/// Single-worker background ROI fitter with per-`(spectrum, group)` cancellation,
+/// a latest-only mailbox, and coalesced throttling for live `SpectrumUpdated` events.
 pub(super) struct AsyncRoiFitWorker {
     dirty_live_spectra: BTreeSet<String>,
-    in_flight: BTreeMap<(String, String), (u64, Arc<AtomicBool>)>,
+    in_flight: BTreeMap<JobKey, (u64, Arc<AtomicBool>)>,
     last_live_dispatch: HashMap<String, Instant>,
+    mailbox: Arc<JobMailbox>,
     next_generation: u64,
     result_rx: Receiver<AsyncFitOutcome>,
-    tx: Option<Sender<AsyncFitJob>>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -75,6 +150,12 @@ impl AsyncRoiFitWorker {
             flag.store(true, Ordering::Relaxed);
         }
         self.dirty_live_spectra.clear();
+        let mut guard = self
+            .mailbox
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.pending.clear();
     }
 
     /// Drains any completed non-stale outcomes from the worker thread.
@@ -107,30 +188,33 @@ impl AsyncRoiFitWorker {
 
     /// Spawns the background fitting thread.
     pub(super) fn spawn() -> Self {
-        let (job_tx, job_rx) = mpsc::channel::<AsyncFitJob>();
+        let mailbox = Arc::new(JobMailbox::new());
         let (result_tx, result_rx) = mpsc::channel::<AsyncFitOutcome>();
+        let worker_mailbox = Arc::clone(&mailbox);
 
         let worker = thread::Builder::new()
             .name("luracs-roi-fitter".to_owned())
-            .spawn(move || worker_loop(&job_rx, &result_tx))
+            .spawn(move || worker_loop(&worker_mailbox, &result_tx))
             .ok();
+
+        if worker.is_none() {
+            mailbox.close();
+        }
 
         Self {
             dirty_live_spectra: BTreeSet::new(),
             in_flight: BTreeMap::new(),
             last_live_dispatch: HashMap::new(),
+            mailbox,
             next_generation: 0,
             result_rx,
-            tx: worker.is_some().then_some(job_tx),
             worker,
         }
     }
 
-    /// Submits a fitting job, cancelling any superseded in-flight fit for the same `(spectrum, group)`.
+    /// Submits a fitting job, cancelling any running fit and overwriting any queued
+    /// job for the same `(spectrum, group)`.
     pub(super) fn submit(&mut self, mut job: AsyncFitJob) {
-        let Some(tx) = &self.tx else {
-            return;
-        };
         let key = (job.spectrum_name.clone(), job.group_key.clone());
         if let Some((_, prev_cancel)) = self.in_flight.remove(&key) {
             prev_cancel.store(true, Ordering::Relaxed);
@@ -141,7 +225,7 @@ impl AsyncRoiFitWorker {
         job.generation = generation;
         job.cancel = Arc::clone(&cancel);
 
-        if tx.send(job).is_ok() {
+        if self.mailbox.push(key.clone(), job) {
             self.in_flight.insert(key, (generation, cancel));
         }
     }
@@ -175,7 +259,7 @@ impl AsyncRoiFitWorker {
 impl Drop for AsyncRoiFitWorker {
     fn drop(&mut self) {
         self.cancel_all();
-        drop(self.tx.take());
+        self.mailbox.close();
         if let Some(handle) = self.worker.take() {
             drop(handle.join());
         }
@@ -222,8 +306,8 @@ fn execute_fit_job(job: &AsyncFitJob) -> Vec<Option<Fit>> {
         .collect()
 }
 
-fn worker_loop(job_rx: &Receiver<AsyncFitJob>, result_tx: &Sender<AsyncFitOutcome>) {
-    while let Ok(job) = job_rx.recv() {
+fn worker_loop(mailbox: &JobMailbox, result_tx: &Sender<AsyncFitOutcome>) {
+    while let Some(job) = mailbox.pop_blocking() {
         if job.cancel.load(Ordering::Relaxed) {
             continue;
         }
@@ -245,5 +329,56 @@ fn worker_loop(job_rx: &Receiver<AsyncFitJob>, result_tx: &Sender<AsyncFitOutcom
         if result_tx.send(outcome).is_err() {
             break;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use luracs_numerics::{BkgType, ContinuumMode, FitType, RoiWeighting};
+
+    fn dummy_job(spec: &str, group: &str, generation: u64) -> AsyncFitJob {
+        AsyncFitJob {
+            bg_live_time: None,
+            bg_y_axis: None,
+            bounds: vec![(10.0_f64, 20.0_f64)],
+            cancel: Arc::new(AtomicBool::new(false)),
+            fg_live_time: 1.0_f64,
+            fg_y_axis: vec![1.0_f64; 8],
+            generation,
+            group_bounds: (10.0_f64, 20.0_f64),
+            group_key: group.to_owned(),
+            meta_data: Map::new(),
+            options: PeakFitOptions {
+                fit_type: FitType::Gaussian,
+                weighting: RoiWeighting::Unweighted,
+                scale_covar_chi2: false,
+                bkg_type: BkgType::None,
+                bkg_est_channels: 2,
+                continuum_mode: ContinuumMode::FlankLocked,
+                max_iter: 10,
+                tolerance: 1e-6_f64,
+                sigma_prior: None,
+                integrate_bins: false,
+            },
+            per_counts: vec![8.0_f64],
+            spectrum_name: spec.to_owned(),
+            tags: vec![group.to_owned()],
+            x_axis: vec![1.0_f64; 8],
+        }
+    }
+
+    #[test]
+    fn mailbox_overwrites_superseded_jobs_for_same_key() {
+        let mailbox = JobMailbox::new();
+        let key = ("spec_a".to_owned(), "ROI_0".to_owned());
+        assert!(mailbox.push(key.clone(), dummy_job("spec_a", "ROI_0", 1)));
+        assert!(mailbox.push(key.clone(), dummy_job("spec_a", "ROI_0", 2)));
+        assert!(mailbox.push(key, dummy_job("spec_a", "ROI_0", 3)));
+
+        let first = mailbox.pop_blocking().expect("latest job present");
+        assert_eq!(first.generation, 3);
+        mailbox.close();
+        assert!(mailbox.pop_blocking().is_none());
     }
 }
