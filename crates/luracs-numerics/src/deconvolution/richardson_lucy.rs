@@ -160,7 +160,10 @@ mod tests {
         *y.get_mut(14).unwrap() = 40.0_f64;
         *y.get_mut(16).unwrap() = 40.0_f64;
         let sens = Array1::ones(n as usize);
-        let opts = MlEmOptions { iterations: 10 };
+        let opts = MlEmOptions {
+            iterations: 10,
+            ..MlEmOptions::default()
+        };
 
         let deconv = richardson_lucy(&x_axis, &y, 0.01, &sens, &opts);
         assert_eq!(deconv.len(), n as usize);
@@ -172,8 +175,30 @@ mod tests {
             richardson_lucy(&empty, &empty, 0.01, &empty, &opts).len(),
             0
         );
-        let zero_k = richardson_lucy(&x_axis, &y, 0.0, &sens, &MlEmOptions { iterations: 2 });
+        let zero_k = richardson_lucy(
+            &x_axis,
+            &y,
+            0.0,
+            &sens,
+            &MlEmOptions {
+                iterations: 2,
+                ..MlEmOptions::default()
+            },
+        );
         assert!((zero_k.get(15).copied().unwrap() - 100.0).abs() < 1e-6_f64);
+
+        // Overflow bin masking makes RL invariant to a saturated last channel.
+        let mut y_overflow = y.clone();
+        *y_overflow.get_mut(n as usize - 1).unwrap() = 1e6_f64;
+        let opts_masked = MlEmOptions {
+            iterations: 10,
+            mask_overflow_bin: true,
+        };
+        let d_clean = richardson_lucy(&x_axis, &y, 0.01, &sens, &opts_masked);
+        let d_overflow = richardson_lucy(&x_axis, &y_overflow, 0.01, &sens, &opts_masked);
+        for (&clean, &ovf) in d_clean.iter().zip(d_overflow.iter()) {
+            assert!((clean - ovf).abs() < 1e-12_f64);
+        }
 
         // Parallel branch (n >= PARALLEL_ROW_THRESHOLD)
         let n_big = u32::try_from(PARALLEL_ROW_THRESHOLD).unwrap();
@@ -186,7 +211,10 @@ mod tests {
             &y_big,
             0.01,
             &sens_big,
-            &MlEmOptions { iterations: 2 },
+            &MlEmOptions {
+                iterations: 2,
+                ..MlEmOptions::default()
+            },
         );
         assert_eq!(deconv_big.len(), PARALLEL_ROW_THRESHOLD);
     }

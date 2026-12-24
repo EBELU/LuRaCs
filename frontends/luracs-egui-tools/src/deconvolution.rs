@@ -41,6 +41,10 @@ struct RlPriors {
 
 /// Dockable panel configuring and running Richardson-Lucy or ML-EM spectrum
 /// deconvolution on background threads.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "UI panel holds independent user option toggles and worker state flags"
+)]
 pub struct DeconvolutionWindow {
     algorithm: Algorithm,
     calculate_requested: bool,
@@ -50,6 +54,7 @@ pub struct DeconvolutionWindow {
     pub gui_actions: luracs_egui_kit::GuiActionQueue,
     instruments: Vec<(String, String)>,
     is_calculating: bool,
+    mask_overflow_bin: bool,
     mlem_iterations: i32,
     mlem_response_path: String,
     pending_confirmation: Option<PendingConfirmation>,
@@ -77,6 +82,7 @@ impl std::fmt::Debug for DeconvolutionWindow {
             .field("selected_instrument", &self.selected_instrument)
             .field("selected_spectrum", &self.selected_spectrum)
             .field("subtract_background", &self.subtract_background)
+            .field("mask_overflow_bin", &self.mask_overflow_bin)
             .field("progress_percent", &self.progress_percent)
             .field("is_calculating", &self.is_calculating)
             .finish_non_exhaustive()
@@ -147,15 +153,20 @@ impl DeconvolutionWindow {
         persist_response_path(settings, &path);
 
         let iterations = usize::try_from(self.mlem_iterations.max(1_i32)).unwrap_or(1);
+        let opts = MlEmOptions {
+            iterations,
+            mask_overflow_bin: self.mask_overflow_bin,
+        };
         tracing::info!(
             spectrum = %source_key,
             response_file = %path,
-            iterations,
+            iterations = opts.iterations,
+            mask_overflow_bin = opts.mask_overflow_bin,
             "Starting ML-EM deconvolution worker"
         );
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            run_mlem_worker(&tx, &y_axis, &resp, &idx, &bin, &x_axis, iterations);
+            run_mlem_worker(&tx, &y_axis, &resp, &idx, &bin, &x_axis, opts);
         });
 
         self.rx = Some(rx);
@@ -212,8 +223,14 @@ impl DeconvolutionWindow {
         let x_axis = spec.x_axis.clone();
 
         let iterations = usize::try_from(self.rl_iterations.max(1_i32)).unwrap_or(1);
+        let opts = MlEmOptions {
+            iterations,
+            mask_overflow_bin: self.mask_overflow_bin,
+        };
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || run_rl_worker(&tx, &x_axis, &y_axis, res_k, iterations));
+        std::thread::spawn(move || {
+            run_rl_worker(&tx, &x_axis, &y_axis, res_k, opts);
+        });
 
         self.rx = Some(rx);
         self.pending_source_key = Some(source_key);
@@ -345,9 +362,19 @@ impl DeconvolutionWindow {
             ui.end_row();
 
             ui.label("");
-            Checkbox::new(Bind::bound(&mut self.subtract_background))
-                .label("Subtract Background")
-                .show(ui);
+            ui.horizontal(|ui| {
+                Checkbox::new(Bind::bound(&mut self.subtract_background))
+                    .label("Subtract Background")
+                    .show(ui);
+                Checkbox::new(Bind::bound(&mut self.mask_overflow_bin))
+                    .label("Mask Overflow Bin")
+                    .show(ui)
+                    .response
+                    .on_hover_text(
+                        "Exclude the highest-energy channel from the ML-EM likelihood \
+                         to prevent ADC overflow counts from corrupting deconvolution.",
+                    );
+            });
             ui.end_row();
 
             ui.label("Progress");
@@ -525,6 +552,7 @@ impl DeconvolutionWindow {
             selected_spectrum: None,
             response_file_slot: luracs_egui_kit::PendingFileSlot::new(),
             subtract_background: false,
+            mask_overflow_bin: true,
             progress_percent: 0,
             progress_message: String::new(),
             rx: None,
@@ -871,7 +899,7 @@ fn run_mlem_worker(
     indices: &Array1<f64>,
     bin_centres: &Array1<f64>,
     x_axis: &Array1<f64>,
-    iterations: usize,
+    opts: MlEmOptions,
 ) {
     drop(tx.send(WorkerEvent::Progress {
         percent: 0,
@@ -891,7 +919,6 @@ fn run_mlem_worker(
 
     let len = y_axis.len();
     let sensitivity = Array1::ones(len);
-    let opts = MlEmOptions { iterations };
 
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         ml_em(y_axis, &csr, &sensitivity, &opts)
@@ -915,7 +942,7 @@ fn run_rl_worker(
     x_axis: &Array1<f64>,
     y_axis: &Array1<f64>,
     res_k: f64,
-    iterations: usize,
+    opts: MlEmOptions,
 ) {
     drop(tx.send(WorkerEvent::Progress {
         percent: 0,
@@ -924,7 +951,6 @@ fn run_rl_worker(
 
     let len = y_axis.len();
     let sensitivity = Array1::ones(len);
-    let opts = MlEmOptions { iterations };
 
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         richardson_lucy(x_axis, y_axis, res_k, &sensitivity, &opts)
@@ -1246,7 +1272,16 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let x_axis = Array1::from_iter((0_u32..32_u32).map(|idx| f64::from(idx) * 10.0_f64));
         let y_axis = Array1::from_elem(32, 5.0_f64);
-        run_rl_worker(&tx, &x_axis, &y_axis, 1.0_f64, 2);
+        run_rl_worker(
+            &tx,
+            &x_axis,
+            &y_axis,
+            1.0_f64,
+            MlEmOptions {
+                iterations: 2,
+                mask_overflow_bin: true,
+            },
+        );
         let events: Vec<WorkerEvent> = rx.try_iter().collect();
         assert!(events.iter().any(|ev| matches!(ev, WorkerEvent::Done(_))));
     }

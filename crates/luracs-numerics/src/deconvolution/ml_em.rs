@@ -22,11 +22,21 @@ pub const PARALLEL_ROW_THRESHOLD: usize = 512;
 pub struct MlEmOptions {
     /// Number of multiplicative ML-EM iterations to execute (default: `30`).
     pub iterations: usize,
+    /// Mask the highest-energy channel (`n - 1`) out of the Poisson likelihood and adjust
+    /// the per-row sensitivity accordingly (default: `false`).
+    ///
+    /// Many MCA instruments accumulate saturated / above-range events (`E > E_max`) in
+    /// the final overflow bin, which cannot be modeled by the response matrix and would
+    /// otherwise project a spurious Compton continuum across lower channels.
+    pub mask_overflow_bin: bool,
 }
 
 impl Default for MlEmOptions {
     fn default() -> Self {
-        Self { iterations: 30 }
+        Self {
+            iterations: 30,
+            mask_overflow_bin: false,
+        }
     }
 }
 
@@ -141,6 +151,24 @@ fn forward(matrix: &CsrMatrix, source: &Array1<f64>, out: &mut Array1<f64>) {
     }
 }
 
+/// Subtracts the masked overflow column `last_col` from each row's sensitivity.
+fn masked_sensitivity(
+    matrix: &CsrMatrix,
+    sensitivity: &Array1<f64>,
+    last_col: usize,
+) -> Array1<f64> {
+    let mut adj = sensitivity.clone();
+    for (row, sens_val) in adj.iter_mut().enumerate() {
+        let (cols, vals) = matrix.row_entries(row);
+        for (&col, &val) in cols.iter().zip(vals.iter()) {
+            if col == last_col {
+                *sens_val = (*sens_val - val).max(0.0_f64);
+            }
+        }
+    }
+    adj
+}
+
 /// Runs multiplicative ML-EM deconvolution on measured counts `y`.
 ///
 /// `matrix` must be square (`n × n`) with row `j` holding the detector response
@@ -168,9 +196,26 @@ pub fn ml_em(
         "Running ML-EM deconvolution"
     );
 
+    let mask_last = opts.mask_overflow_bin && n >= 2;
+    let last_col = n.saturating_sub(1);
+
+    // When masking the ADC overflow bin (`col = n - 1`), exclude its contribution from
+    // the Poisson likelihood (`ratio[n - 1] = 0`) and remove `R[row, n - 1]` from each
+    // row's sensitivity so the EM update remains unbiased for all unmasked channels.
+    let eff_sensitivity: std::borrow::Cow<'_, Array1<f64>> = if mask_last {
+        std::borrow::Cow::Owned(masked_sensitivity(matrix, sensitivity, last_col))
+    } else {
+        std::borrow::Cow::Borrowed(sensitivity)
+    };
+
     // INVARIANT: Initializing `x = 1` with non-negative `y`, `matrix`, and `EPSILON`-floored
     // denominators preserves non-negativity across all multiplicative ML-EM iterations.
+    // When masking the overflow bin, pin `x[n - 1] = 0` so the unmeasured overflow channel
+    // cannot steal counts from lower channels via its Compton/PSF tail.
     let mut x = Array1::ones(n);
+    if mask_last && let Some(last_x) = x.get_mut(last_col) {
+        *last_x = 0.0_f64;
+    }
     let mut estimate = Array1::zeros(n);
     let mut ratio = Array1::zeros(n);
     let mut correction = Array1::zeros(n);
@@ -181,10 +226,17 @@ pub fn ml_em(
         for ((ratio_val, &yi), &est) in ratio.iter_mut().zip(y.iter()).zip(estimate.iter()) {
             *ratio_val = yi / (est + EPSILON);
         }
+        if mask_last && let Some(last_ratio) = ratio.get_mut(last_col) {
+            *last_ratio = 0.0_f64;
+        }
 
         backward(matrix, &ratio, &mut correction);
 
-        for ((xi, &ci), &si) in x.iter_mut().zip(correction.iter()).zip(sensitivity.iter()) {
+        for ((xi, &ci), &si) in x
+            .iter_mut()
+            .zip(correction.iter())
+            .zip(eff_sensitivity.iter())
+        {
             *xi *= ci / si.max(EPSILON);
         }
     }
@@ -227,7 +279,15 @@ mod tests {
         assert!((y_measured.get(3).copied().unwrap() - 500.0).abs() < 1e-9_f64);
 
         let sens = Array1::ones(n);
-        let x_rec = ml_em(&y_measured, &csr, &sens, &MlEmOptions { iterations: 500 });
+        let x_rec = ml_em(
+            &y_measured,
+            &csr,
+            &sens,
+            &MlEmOptions {
+                iterations: 500,
+                ..MlEmOptions::default()
+            },
+        );
         assert!(
             (x_rec.get(3).copied().unwrap() - 1_000.0).abs() < 3.0_f64,
             "high-energy photopeak should recover ~1000 counts, got {x_rec:?}"
@@ -259,7 +319,10 @@ mod tests {
             &y_small,
             &csr_small,
             &sens_small,
-            &MlEmOptions { iterations: 5 },
+            &MlEmOptions {
+                iterations: 5,
+                ..MlEmOptions::default()
+            },
         );
         assert!((x_small.get(1).copied().unwrap() - 10.0).abs() < 1e-6_f64);
         assert!((x_small.get(2).copied().unwrap() - 20.0).abs() < 1e-6_f64);
@@ -275,7 +338,57 @@ mod tests {
             *cell = 50.0_f64;
         }
         let sens_big = Array1::ones(n_big);
-        let x_big = ml_em(&y_big, &csr_big, &sens_big, &MlEmOptions { iterations: 2 });
+        let x_big = ml_em(
+            &y_big,
+            &csr_big,
+            &sens_big,
+            &MlEmOptions {
+                iterations: 2,
+                ..MlEmOptions::default()
+            },
+        );
         assert!((x_big.get(100).copied().unwrap() - 50.0).abs() < 1e-6_f64);
+    }
+
+    #[test]
+    fn ml_em_mask_overflow_bin_ignores_overflow_spike() {
+        let n = 4;
+        let offsets = vec![0, 1, 3, 6, 10];
+        let indices = vec![0, 0, 1, 0, 1, 2, 0, 1, 2, 3];
+        let values = vec![
+            1.0_f64, 0.3_f64, 0.7_f64, 0.2_f64, 0.2_f64, 0.6_f64, 0.15_f64, 0.15_f64, 0.2_f64,
+            0.5_f64,
+        ];
+        let csr = CsrMatrix::from_parts(offsets, indices, values, n);
+
+        // True source only at channel 2 (500 counts), plus a massive ADC overflow spike
+        // in measured channel 3 (100_000 counts).
+        let x_true = Array1::from_vec(vec![0.0_f64, 0.0_f64, 500.0_f64, 0.0_f64]);
+        let mut y_clean = Array1::zeros(n);
+        forward(&csr, &x_true, &mut y_clean);
+        let mut y_overflow = y_clean.clone();
+        *y_overflow.get_mut(3).unwrap() = 100_000.0_f64;
+
+        let sens = Array1::ones(n);
+        let opts_masked = MlEmOptions {
+            iterations: 200,
+            mask_overflow_bin: true,
+        };
+        let x_from_clean = ml_em(&y_clean, &csr, &sens, &opts_masked);
+        let x_from_overflow = ml_em(&y_overflow, &csr, &sens, &opts_masked);
+
+        // Masked ML-EM must be bit-for-bit invariant to any value in the overflow bin!
+        for (ch, (&clean, &ovf)) in x_from_clean.iter().zip(x_from_overflow.iter()).enumerate() {
+            assert!(
+                (clean - ovf).abs() < 1e-12_f64,
+                "masked ML-EM differed at ch {ch}: clean={clean} vs overflow={ovf}"
+            );
+        }
+        // True channel 2 peak is recovered accurately without Compton corruption.
+        assert!(
+            (x_from_overflow.get(2).copied().unwrap() - 500.0_f64).abs() < 5.0_f64,
+            "expected ~500 counts at ch 2, got {x_from_overflow:?}"
+        );
+        assert_eq!(x_from_overflow.get(3).copied().unwrap(), 0.0_f64);
     }
 }
