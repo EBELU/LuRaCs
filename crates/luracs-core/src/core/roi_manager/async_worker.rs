@@ -121,7 +121,7 @@ impl JobMailbox {
     }
 }
 
-/// Single-worker background ROI fitter with per-`(spectrum, group)` cancellation,
+/// Multi-worker background ROI fitter with per-`(spectrum, group)` cancellation,
 /// a latest-only mailbox, and coalesced throttling for live `SpectrumUpdated` events.
 pub(super) struct AsyncRoiFitWorker {
     dirty_live_spectra: BTreeSet<String>,
@@ -130,7 +130,7 @@ pub(super) struct AsyncRoiFitWorker {
     mailbox: Arc<JobMailbox>,
     next_generation: u64,
     result_rx: Receiver<AsyncFitOutcome>,
-    worker: Option<JoinHandle<()>>,
+    workers: Vec<JoinHandle<()>>,
 }
 
 impl std::fmt::Debug for AsyncRoiFitWorker {
@@ -186,18 +186,26 @@ impl AsyncRoiFitWorker {
         self.dirty_live_spectra.insert(spectrum_name.to_owned());
     }
 
-    /// Spawns the background fitting thread.
+    /// Spawns a bounded pool of background fitting threads sharing the latest-only mailbox.
     pub(super) fn spawn() -> Self {
         let mailbox = Arc::new(JobMailbox::new());
         let (result_tx, result_rx) = mpsc::channel::<AsyncFitOutcome>();
-        let worker_mailbox = Arc::clone(&mailbox);
+        let worker_count = thread::available_parallelism().map_or(2_usize, |n| n.get().clamp(2, 8));
 
-        let worker = thread::Builder::new()
-            .name("luracs-roi-fitter".to_owned())
-            .spawn(move || worker_loop(&worker_mailbox, &result_tx))
-            .ok();
+        let mut workers = Vec::with_capacity(worker_count);
+        for idx in 0..worker_count {
+            let worker_mailbox = Arc::clone(&mailbox);
+            let tx = result_tx.clone();
+            if let Ok(handle) = thread::Builder::new()
+                .name(format!("luracs-roi-fitter-{idx}"))
+                .spawn(move || worker_loop(&worker_mailbox, &tx))
+            {
+                workers.push(handle);
+            }
+        }
+        drop(result_tx);
 
-        if worker.is_none() {
+        if workers.is_empty() {
             mailbox.close();
         }
 
@@ -208,7 +216,7 @@ impl AsyncRoiFitWorker {
             mailbox,
             next_generation: 0,
             result_rx,
-            worker,
+            workers,
         }
     }
 
@@ -260,7 +268,7 @@ impl Drop for AsyncRoiFitWorker {
     fn drop(&mut self) {
         self.cancel_all();
         self.mailbox.close();
-        if let Some(handle) = self.worker.take() {
+        for handle in self.workers.drain(..) {
             drop(handle.join());
         }
     }
