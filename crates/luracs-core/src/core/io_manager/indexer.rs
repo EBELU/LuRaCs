@@ -329,8 +329,31 @@ impl Indexer {
         self.registry.len()
     }
 
-    fn load(&self, path: &Path) -> IoManagerResult<IndexedFile> {
-        load_indexed_file(self.parser_kind, path)
+    fn load_new_entries(
+        parser_kind: ParserKind,
+        new_paths: Vec<PathBuf>,
+    ) -> Vec<(PathBuf, IoManagerResult<IndexedFile>)> {
+        /// Minimum batch size before fanning out across `rayon` worker threads.
+        const PARALLEL_THRESHOLD: usize = 4;
+
+        if new_paths.len() >= PARALLEL_THRESHOLD {
+            // `into_par_iter().collect()` preserves deterministic glob order.
+            new_paths
+                .into_par_iter()
+                .map(|entry| {
+                    let result = load_indexed_file(parser_kind, &entry);
+                    (entry, result)
+                })
+                .collect()
+        } else {
+            new_paths
+                .into_iter()
+                .map(|entry| {
+                    let result = load_indexed_file(parser_kind, &entry);
+                    (entry, result)
+                })
+                .collect()
+        }
     }
 
     /// Creates an empty [`Indexer`] for `kind` scanning files matching `path_pattern`.
@@ -398,9 +421,6 @@ impl Indexer {
     /// multi-file cold/bulk batches), and emits [`FileIndexEvent::ItemAdded`]
     /// followed by [`FileIndexEvent::IndexUpdated`] if at least one file was added.
     pub fn run_index(&mut self) {
-        /// Minimum batch size before fanning out across `rayon` worker threads.
-        const PARALLEL_THRESHOLD: usize = 4;
-
         let paths = match luracs_io::match_glob_paths(&self.path_pattern) {
             Ok(paths) => paths,
             Err(err) => {
@@ -418,27 +438,9 @@ impl Indexer {
         }
 
         let mut added = 0_usize;
-        if new_paths.len() >= PARALLEL_THRESHOLD {
-            let parser_kind = self.parser_kind;
-            // `into_par_iter().collect()` preserves deterministic glob order.
-            let loaded: Vec<(PathBuf, IoManagerResult<IndexedFile>)> = new_paths
-                .into_par_iter()
-                .map(|entry| {
-                    let result = load_indexed_file(parser_kind, &entry);
-                    (entry, result)
-                })
-                .collect();
-            for (entry, result) in loaded {
-                if self.record_loaded_entry(entry, result) {
-                    added = added.saturating_add(1);
-                }
-            }
-        } else {
-            for entry in new_paths {
-                let result = self.load(&entry);
-                if self.record_loaded_entry(entry, result) {
-                    added = added.saturating_add(1);
-                }
+        for (entry, result) in Self::load_new_entries(self.parser_kind, new_paths) {
+            if self.record_loaded_entry(entry, result) {
+                added = added.saturating_add(1);
             }
         }
 
