@@ -151,6 +151,7 @@ pub struct SpectrogramScreen {
     pub gui_actions: GuiActionQueue,
     // Cached bar data for `pause_visual` freeze.
     last_bar_heights: Vec<f64>,
+    last_bar_plot_fp: Option<u64>,
     #[doc(hidden)]
     pub last_bar_rect: egui::Rect,
     last_bar_x: Vec<f64>,
@@ -467,6 +468,7 @@ impl SpectrogramScreen {
             export_dialog: None,
             gui_actions: GuiActionQueue::new(),
             last_bar_heights: Vec::new(),
+            last_bar_plot_fp: None,
             last_bar_rect: egui::Rect::NOTHING,
             last_bar_x: Vec::new(),
             last_bar_zoom_key: None,

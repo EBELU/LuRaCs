@@ -75,15 +75,21 @@ impl SpectrogramScreen {
         commands: &mut Vec<SpectrogramCommand>,
         ui: &mut egui::Ui,
     ) {
-        if let Some(plot) = &mut self.bar_plot {
-            plot.clear();
-        }
-
         let Some(name) = self.selected_spectrogram.clone() else {
+            if self.last_bar_plot_fp.take().is_some()
+                && let Some(plot) = &mut self.bar_plot
+            {
+                plot.clear();
+            }
             draw_no_spectrogram_selected(ui);
             return;
         };
         let Some(packet) = spectrogram_data.get(&name) else {
+            if self.last_bar_plot_fp.take().is_some()
+                && let Some(plot) = &mut self.bar_plot
+            {
+                plot.clear();
+            }
             ui.centered_and_justified(|centered_ui| {
                 centered_ui.weak("Waiting for spectrogram data…");
             });
@@ -103,50 +109,63 @@ impl SpectrogramScreen {
             self.update_bar_histogram_cache(packet);
         }
 
+        let bar_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .colors
+            .status
+            .success;
+        let bar_fp = bar_plot_fingerprint(
+            &self.last_bar_x,
+            &self.last_bar_heights,
+            bar_color,
+            x_origin,
+            x_end,
+        );
+        let needs_rebuild = reset_bar_zoom || self.last_bar_plot_fp != Some(bar_fp);
+
         let plot_resp = {
             let Some(plot) = &mut self.bar_plot else {
                 return;
             };
 
             plot.set_auto_reset_zoom(false);
-            if !self.last_bar_x.is_empty() {
-                let bar_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
-                    .colors
-                    .status
-                    .success;
-                if let Err(err) = plot.add_histogram_aligned(
-                    &self.last_bar_x,
-                    &self.last_bar_heights,
-                    bar_color,
-                    HistogramAlign::Center,
-                ) {
-                    tracing::warn!("Failed to add bar histogram: {err}");
+            if needs_rebuild {
+                plot.clear();
+                if !self.last_bar_x.is_empty() {
+                    if let Err(err) = plot.add_histogram_aligned(
+                        &self.last_bar_x,
+                        &self.last_bar_heights,
+                        bar_color,
+                        HistogramAlign::Center,
+                    ) {
+                        tracing::warn!("Failed to add bar histogram: {err}");
+                    }
+
+                    let (y_lo, y_hi) = padded_histogram_y_bounds_from_iter(
+                        self.last_bar_heights.iter().copied(),
+                        false,
+                    )
+                    .unwrap_or((0.0_f64, 1.0_f64));
+                    if reset_bar_zoom {
+                        let x_lo = self.last_bar_x.first().copied().unwrap_or(0.0_f64);
+                        let x_hi = self
+                            .last_bar_x
+                            .last()
+                            .copied()
+                            .unwrap_or(x_lo + 1.0_f64)
+                            .max(x_lo + 1e-6_f64);
+                        plot.set_limits(x_lo, x_hi, y_lo, y_hi, None);
+                    } else {
+                        plot.set_graph_y_limits(y_lo, y_hi, YAxis::Left);
+                    }
+
+                    // Keep the energy axis within the calibrated extent.
+                    plot.set_x_min_pos(Some(x_origin));
+                    plot.set_x_max_pos(Some(x_end));
+
+                    // Counts are non-negative.
+                    plot.set_y_min_pos(Some(0.0_f64));
                 }
-
-                let (y_lo, y_hi) = padded_histogram_y_bounds_from_iter(
-                    self.last_bar_heights.iter().copied(),
-                    false,
-                )
-                .unwrap_or((0.0_f64, 1.0_f64));
-                if reset_bar_zoom {
-                    let x_lo = self.last_bar_x.first().copied().unwrap_or(0.0_f64);
-                    let x_hi = self
-                        .last_bar_x
-                        .last()
-                        .copied()
-                        .unwrap_or(x_lo + 1.0_f64)
-                        .max(x_lo + 1e-6_f64);
-                    plot.set_limits(x_lo, x_hi, y_lo, y_hi, None);
-                } else {
-                    plot.set_graph_y_limits(y_lo, y_hi, YAxis::Left);
-                }
-
-                // Keep the energy axis within the calibrated extent.
-                plot.set_x_min_pos(Some(x_origin));
-                plot.set_x_max_pos(Some(x_end));
-
-                // Counts are non-negative.
-                plot.set_y_min_pos(Some(0.0_f64));
+                self.last_bar_plot_fp = Some(bar_fp);
             }
 
             plot.show(ui)
@@ -566,6 +585,32 @@ fn add_break_line_markers(
         marker.color = break_color;
         plot.add_marker_data(&marker);
     }
+}
+
+fn bar_plot_fingerprint(
+    bar_x: &[f64],
+    bar_heights: &[f64],
+    bar_color: Color32,
+    x_origin: f64,
+    x_end: f64,
+) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mix = |mut acc: u64, val: u64| -> u64 {
+        acc ^= val;
+        acc.wrapping_mul(FNV_PRIME)
+    };
+    let mut hash = FNV_OFFSET;
+    hash = mix(hash, bar_x.len() as u64);
+    hash = mix(hash, bar_x.first().map_or(0, |val| val.to_bits()));
+    hash = mix(hash, bar_x.last().map_or(0, |val| val.to_bits()));
+    hash = mix(hash, bar_heights.len() as u64);
+    hash = mix(hash, bar_heights.as_ptr() as usize as u64);
+    hash = mix(hash, bar_heights.first().map_or(0, |val| val.to_bits()));
+    hash = mix(hash, bar_heights.last().map_or(0, |val| val.to_bits()));
+    hash = mix(hash, u64::from(u32::from_le_bytes(bar_color.to_array())));
+    hash = mix(hash, x_origin.to_bits());
+    mix(hash, x_end.to_bits())
 }
 
 fn build_waterfall_buffer(

@@ -46,6 +46,7 @@ pub struct SpectrogramRoisTab {
     colors: HashMap<String, Color32>,
     next_plot_id: u64,
     plot_colors: Option<ResolvedPlotColors>,
+    plot_fingerprints: HashMap<String, u64>,
     plots: HashMap<String, Plot1D>,
     /// Map from `roi_tag` to `(spectrogram_name -> counts_series)`.
     roi_data: HashMap<String, HashMap<String, Vec<f64>>>,
@@ -173,6 +174,7 @@ impl SpectrogramRoisTab {
             colors: HashMap::new(),
             next_plot_id: 0x5000,
             plot_colors: None,
+            plot_fingerprints: HashMap::new(),
             plots: HashMap::new(),
             roi_data: HashMap::new(),
             stats_sort: ColumnSort::ascending(COL_ROI),
@@ -195,6 +197,7 @@ impl SpectrogramRoisTab {
     /// Removes cached data and the strip-chart plot for a deleted ROI.
     pub fn on_roi_removed(&mut self, roi_tag: &str) {
         self.roi_data.remove(roi_tag);
+        self.plot_fingerprints.remove(roi_tag);
         self.plots.remove(roi_tag);
     }
 
@@ -238,32 +241,47 @@ impl SpectrogramRoisTab {
         let dt_secs = dt1.max(dt2);
 
         let calc_key = calc.label.clone();
+        let calc_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .colors
+            .accent
+            .accent;
+        let fingerprint = calc_plot_fingerprint(
+            calc,
+            series1.as_deref(),
+            series2.as_deref(),
+            dt_secs,
+            calc_color,
+        );
+        let needs_rebuild = self.plot_fingerprints.get(&calc_key) != Some(&fingerprint);
+        if needs_rebuild {
+            self.plot_fingerprints.insert(calc_key.clone(), fingerprint);
+        }
         let plot = self.ensure_plot(&calc_key, &calc.label, rs);
-        plot.clear();
-        if let (Some(s1), Some(s2)) = (series1, series2) {
-            let len = s1.len().min(s2.len());
-            if len > 0 {
-                let tail1 = s1.get(s1.len().saturating_sub(len)..).unwrap_or_default();
-                let tail2 = s2.get(s2.len().saturating_sub(len)..).unwrap_or_default();
-                let y_vals: Vec<f64> = tail1
-                    .iter()
-                    .zip(tail2)
-                    .map(|(&lhs, &rhs)| calc.op.apply(lhs, rhs))
-                    .collect();
-                let x_vals: Vec<f64> = (0..len)
-                    .map(|idx| usize_to_f64(len.saturating_sub(1).saturating_sub(idx)) * dt_secs)
-                    .collect();
-                let calc_color = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
-                    .colors
-                    .accent
-                    .accent;
-                plot.add_curve_with_legend_and_interpolation(
-                    &x_vals,
-                    &y_vals,
-                    calc_color,
-                    &calc.label,
-                    CurveInterpolation::Linear,
-                );
+        if needs_rebuild {
+            plot.clear();
+            if let (Some(s1), Some(s2)) = (series1, series2) {
+                let len = s1.len().min(s2.len());
+                if len > 0 {
+                    let tail1 = s1.get(s1.len().saturating_sub(len)..).unwrap_or_default();
+                    let tail2 = s2.get(s2.len().saturating_sub(len)..).unwrap_or_default();
+                    let y_vals: Vec<f64> = tail1
+                        .iter()
+                        .zip(tail2)
+                        .map(|(&lhs, &rhs)| calc.op.apply(lhs, rhs))
+                        .collect();
+                    let x_vals: Vec<f64> = (0..len)
+                        .map(|idx| {
+                            usize_to_f64(len.saturating_sub(1).saturating_sub(idx)) * dt_secs
+                        })
+                        .collect();
+                    plot.add_curve_with_legend_and_interpolation(
+                        &x_vals,
+                        &y_vals,
+                        calc_color,
+                        &calc.label,
+                        CurveInterpolation::Linear,
+                    );
+                }
             }
         }
         ui.allocate_ui(egui::vec2(ui.available_width(), plot_h), |alloc_ui| {
@@ -420,23 +438,32 @@ impl SpectrogramRoisTab {
                         .collect()
                 });
 
+            let fingerprint = roi_series_fingerprint(&series_snapshot);
+            let needs_rebuild = self.plot_fingerprints.get(tag) != Some(&fingerprint);
+            if needs_rebuild {
+                self.plot_fingerprints.insert(tag.clone(), fingerprint);
+            }
             let plot = self.ensure_plot(tag, &alias, rs);
-            plot.clear();
-            for (spec_name, data, color, dt_secs) in &series_snapshot {
-                if data.is_empty() {
-                    continue;
+            if needs_rebuild {
+                plot.clear();
+                for (spec_name, data, color, dt_secs) in &series_snapshot {
+                    if data.is_empty() {
+                        continue;
+                    }
+                    let len = data.len();
+                    let x_vals: Vec<f64> = (0..len)
+                        .map(|idx| {
+                            usize_to_f64(len.saturating_sub(1).saturating_sub(idx)) * dt_secs
+                        })
+                        .collect();
+                    plot.add_curve_with_legend_and_interpolation(
+                        &x_vals,
+                        data,
+                        *color,
+                        spec_name,
+                        CurveInterpolation::Linear,
+                    );
                 }
-                let len = data.len();
-                let x_vals: Vec<f64> = (0..len)
-                    .map(|idx| usize_to_f64(len.saturating_sub(1).saturating_sub(idx)) * dt_secs)
-                    .collect();
-                plot.add_curve_with_legend_and_interpolation(
-                    &x_vals,
-                    data,
-                    *color,
-                    spec_name,
-                    CurveInterpolation::Linear,
-                );
             }
 
             ui.allocate_ui(egui::vec2(ui.available_width(), plot_h), |alloc_ui| {
@@ -457,6 +484,7 @@ impl SpectrogramRoisTab {
     pub fn set_color_scheme(&mut self, scheme: ColorScheme) {
         self.color_rotator = ColorRotator::new(scheme);
         self.colors.clear();
+        self.plot_fingerprints.clear();
     }
 }
 
@@ -543,6 +571,47 @@ impl DisplayOrder<(String, String)> for StatsSource<'_> {
 }
 
 impl ItemSource<(String, String)> for StatsSource<'_> {}
+
+fn calc_plot_fingerprint(
+    calc: &CalcRoi,
+    series1: Option<&[f64]>,
+    series2: Option<&[f64]>,
+    dt_secs: f64,
+    color: Color32,
+) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mix = |mut acc: u64, val: u64| -> u64 {
+        acc ^= val;
+        acc.wrapping_mul(FNV_PRIME)
+    };
+    let mut hash = FNV_OFFSET;
+    hash = mix(hash, calc.op as u64);
+    hash = mix(hash, dt_secs.to_bits());
+    hash = mix(hash, u64::from(u32::from_le_bytes(color.to_array())));
+    for bytes in [
+        calc.label.as_bytes(),
+        calc.roi1.as_bytes(),
+        calc.roi2.as_bytes(),
+        calc.sg1.as_bytes(),
+        calc.sg2.as_bytes(),
+    ] {
+        hash = mix(hash, bytes.len() as u64);
+        for &byte in bytes {
+            hash = mix(hash, u64::from(byte));
+        }
+    }
+    for series in [series1, series2] {
+        if let Some(vals) = series {
+            hash = mix(hash, vals.len() as u64);
+            hash = mix(hash, vals.first().map_or(0, |val| val.to_bits()));
+            hash = mix(hash, vals.last().map_or(0, |val| val.to_bits()));
+        } else {
+            hash = mix(hash, 0);
+        }
+    }
+    hash
+}
 
 fn compare_stats_rows(lhs: &StatsRow, rhs: &StatsRow, col: &ColumnKey) -> std::cmp::Ordering {
     let ord = match col {
@@ -691,6 +760,27 @@ fn render_stats_table(
             *next_stats_sort = ColumnSort::new(key, descending);
         }
     }
+}
+
+fn roi_series_fingerprint(series_snapshot: &[(String, Vec<f64>, Color32, f64)]) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mix = |mut acc: u64, val: u64| -> u64 {
+        acc ^= val;
+        acc.wrapping_mul(FNV_PRIME)
+    };
+    let mut hash = mix(FNV_OFFSET, series_snapshot.len() as u64);
+    for (name, data, color, dt_secs) in series_snapshot {
+        for &byte in name.as_bytes() {
+            hash = mix(hash, u64::from(byte));
+        }
+        hash = mix(hash, u64::from(u32::from_le_bytes(color.to_array())));
+        hash = mix(hash, dt_secs.to_bits());
+        hash = mix(hash, data.len() as u64);
+        hash = mix(hash, data.first().map_or(0, |val| val.to_bits()));
+        hash = mix(hash, data.last().map_or(0, |val| val.to_bits()));
+    }
+    hash
 }
 
 fn stats_table_columns() -> Vec<ColumnSpec> {

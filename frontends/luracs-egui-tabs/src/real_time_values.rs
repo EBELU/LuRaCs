@@ -26,6 +26,14 @@ use luracs_numerics::nanmean;
 const COL_CPS: ColumnKey = ColumnKey::new("cps");
 const COL_DEVICE: ColumnKey = ColumnKey::new("device");
 const COL_DR: ColumnKey = ColumnKey::new("dr");
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
+#[derive(Default)]
+struct StripPlotCache {
+    fingerprint: Option<u64>,
+    legend: Vec<LegendEntry>,
+}
 
 /// Dockable tab showing live count-rate and dose-rate strip charts and a
 /// latest-values table per connected detector.
@@ -35,9 +43,11 @@ pub struct RealTimeValuesTab {
     colors: HashMap<String, Color32>,
     /// Rolling count-rate history per device in counts/s, populated by [`Self::update_buffers`].
     pub cps_buffers: HashMap<String, Vec<f64>>,
+    cps_cache: StripPlotCache,
     cps_plot: Option<Plot1D>,
     /// Rolling dose-rate history per device in µSv/h, populated by [`Self::update_buffers`].
     pub dr_buffers: HashMap<String, Vec<f64>>,
+    dr_cache: StripPlotCache,
     dr_plot: Option<Plot1D>,
 }
 
@@ -176,7 +186,9 @@ impl RealTimeValuesTab {
 
         // Split borrows so the closures can each take a disjoint field.
         let cps_plot = &mut self.cps_plot;
+        let cps_cache = &mut self.cps_cache;
         let dr_plot = &mut self.dr_plot;
+        let dr_cache = &mut self.dr_cache;
         let colors = &self.colors;
         let cps_bufs = &self.cps_buffers;
         let dr_bufs = &self.dr_buffers;
@@ -198,6 +210,7 @@ impl RealTimeValuesTab {
                             if let Some(plot) = cps_plot {
                                 draw_strip_plot(
                                     plot,
+                                    cps_cache,
                                     &x_axis,
                                     cps_bufs,
                                     colors,
@@ -210,6 +223,7 @@ impl RealTimeValuesTab {
                             if let Some(plot) = dr_plot {
                                 draw_strip_plot(
                                     plot,
+                                    dr_cache,
                                     &x_axis,
                                     dr_bufs,
                                     colors,
@@ -257,7 +271,9 @@ impl RealTimeValuesTab {
     fn with_plots(cps_plot: Option<Plot1D>, dr_plot: Option<Plot1D>, scheme: ColorScheme) -> Self {
         Self {
             cps_buffers: HashMap::new(),
+            cps_cache: StripPlotCache::default(),
             dr_buffers: HashMap::new(),
+            dr_cache: StripPlotCache::default(),
             color_rotator: ColorRotator::new(scheme),
             colors: HashMap::new(),
             cps_plot,
@@ -292,14 +308,13 @@ impl ItemSource<String> for RealTimeSource<'_> {}
 
 fn draw_strip_plot(
     plot: &mut Plot1D,
+    cache: &mut StripPlotCache,
     x_axis: &[f64],
     buffers: &HashMap<String, Vec<f64>>,
     colors: &HashMap<String, Color32>,
     show_mean_lines: bool,
     ui: &mut egui::Ui,
 ) {
-    plot.clear();
-
     // Stable iteration order so the plot looks consistent frame-to-frame.
     let mut names: Vec<&String> = buffers.keys().collect();
     names.sort();
@@ -308,59 +323,73 @@ fn draw_strip_plot(
         .colors
         .accent
         .accent;
-    let mut legend_entries: Vec<LegendEntry> = Vec::with_capacity(names.len());
-    for name in names {
-        let color = colors.get(name).copied().unwrap_or(fallback_color);
-        let Some(buf) = buffers.get(name) else {
-            continue;
-        };
-        if buf.is_empty() {
-            continue;
-        }
+    let fingerprint = strip_plot_fingerprint(
+        x_axis,
+        &names,
+        buffers,
+        colors,
+        fallback_color,
+        show_mean_lines,
+    );
 
-        // NOTE: floor at -1.0 so small negative uncertainty spikes remain visible
-        // while deep invalid/sentinel negatives do not distort the Y axis.
-        let clipped: Vec<f64> = buf.iter().map(|&val| val.max(-1.0)).collect();
+    if cache.fingerprint != Some(fingerprint) {
+        plot.clear();
+        cache.legend.clear();
+        cache.legend.reserve(names.len());
+        for name in names {
+            let color = colors.get(name).copied().unwrap_or(fallback_color);
+            let Some(buf) = buffers.get(name) else {
+                continue;
+            };
+            if buf.is_empty() {
+                continue;
+            }
 
-        // Buffer is [oldest, ..., newest]. Our x_axis is likewise
-        // [(n-1)*dt, ..., 0] so oldest gets the largest x. Skip NaN.
-        let mut xs = Vec::new();
-        let mut ys = Vec::new();
-        for (&time_x, &val_y) in x_axis.iter().zip(clipped.iter()) {
-            if val_y.is_finite() {
-                xs.push(time_x);
-                ys.push(val_y);
+            // NOTE: floor at -1.0 so small negative uncertainty spikes remain visible
+            // while deep invalid/sentinel negatives do not distort the Y axis.
+            let clipped: Vec<f64> = buf.iter().map(|&val| val.max(-1.0)).collect();
+
+            // Buffer is [oldest, ..., newest]. Our x_axis is likewise
+            // [(n-1)*dt, ..., 0] so oldest gets the largest x. Skip NaN.
+            let mut xs = Vec::new();
+            let mut ys = Vec::new();
+            for (&time_x, &val_y) in x_axis.iter().zip(clipped.iter()) {
+                if val_y.is_finite() {
+                    xs.push(time_x);
+                    ys.push(val_y);
+                }
+            }
+            if xs.is_empty() {
+                continue;
+            }
+
+            plot.add_curve_with_legend_and_interpolation(
+                &xs,
+                &ys,
+                color,
+                name,
+                CurveInterpolation::Linear,
+            );
+            cache.legend.push(LegendEntry::solid(name.clone(), color));
+
+            // Mean line (dashed, same color) when enabled.
+            if show_mean_lines
+                && let Some(mean) = nanmean(&clipped)
+                && mean.is_finite()
+            {
+                let mut marker = Marker::hline(mean)
+                    .with_line_style(LineStyle::Dashed)
+                    .with_line_width(1.0)
+                    .with_draggable(false);
+                marker.color = color;
+                plot.add_marker_data(&marker);
             }
         }
-        if xs.is_empty() {
-            continue;
-        }
-
-        plot.add_curve_with_legend_and_interpolation(
-            &xs,
-            &ys,
-            color,
-            name,
-            CurveInterpolation::Linear,
-        );
-        legend_entries.push(LegendEntry::solid(name.clone(), color));
-
-        // Mean line (dashed, same color) when enabled.
-        if show_mean_lines
-            && let Some(mean) = nanmean(&clipped)
-            && mean.is_finite()
-        {
-            let mut marker = Marker::hline(mean)
-                .with_line_style(LineStyle::Dashed)
-                .with_line_width(1.0)
-                .with_draggable(false);
-            marker.color = color;
-            plot.add_marker_data(&marker);
-        }
+        cache.fingerprint = Some(fingerprint);
     }
 
     let response = plot.show(ui);
-    draw_plot_legend(ui, response.transform.area, &legend_entries);
+    draw_plot_legend(ui, response.transform.area, &cache.legend);
 }
 
 fn draw_table(
@@ -437,6 +466,44 @@ fn format_cell(val: f64, decimals: usize) -> String {
     } else {
         MISSING_VALUE.into()
     }
+}
+
+fn strip_plot_fingerprint(
+    x_axis: &[f64],
+    names: &[&String],
+    buffers: &HashMap<String, Vec<f64>>,
+    colors: &HashMap<String, Color32>,
+    fallback_color: Color32,
+    show_mean_lines: bool,
+) -> u64 {
+    let mut hash = FNV_OFFSET;
+    let mix = |mut acc: u64, val: u64| -> u64 {
+        acc ^= val;
+        acc.wrapping_mul(FNV_PRIME)
+    };
+    hash = mix(hash, x_axis.len() as u64);
+    hash = mix(hash, x_axis.first().map_or(0, |val| val.to_bits()));
+    hash = mix(hash, x_axis.last().map_or(0, |val| val.to_bits()));
+    hash = mix(hash, u64::from(show_mean_lines));
+    hash = mix(
+        hash,
+        u64::from(u32::from_le_bytes(fallback_color.to_array())),
+    );
+    hash = mix(hash, names.len() as u64);
+    for &name in names {
+        for &byte in name.as_bytes() {
+            hash = mix(hash, u64::from(byte));
+        }
+        let color = colors.get(name).copied().unwrap_or(fallback_color);
+        hash = mix(hash, u64::from(u32::from_le_bytes(color.to_array())));
+        if let Some(buf) = buffers.get(name) {
+            hash = mix(hash, buf.len() as u64);
+            hash = mix(hash, buf.as_ptr() as usize as u64);
+            hash = mix(hash, buf.first().map_or(0, |val| val.to_bits()));
+            hash = mix(hash, buf.last().map_or(0, |val| val.to_bits()));
+        }
+    }
+    hash
 }
 
 fn usize_to_f64(val: usize) -> f64 {

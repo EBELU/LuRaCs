@@ -58,8 +58,10 @@ pub struct MeasureScreen {
     buffer_real_time: Option<WrappedRealTimePackage>,
     completed_notified: bool,
     count_rate_plot: Option<Plot1D>,
+    count_rate_plot_fp: Option<u64>,
     detectors: Vec<String>,
     dose_rate_plot: Option<Plot1D>,
+    dose_rate_plot_fp: Option<u64>,
     fg: Measurement,
     fg_color: Color32,
     hours: u32,
@@ -74,6 +76,7 @@ pub struct MeasureScreen {
     seconds: u32,
     selected_detector: String,
     spectrum_plot: Option<Plot1D>,
+    spectrum_plot_fp: Option<u64>,
     statuses: HashMap<String, DetectorStatusSnapshot>,
     time_limit_seconds: f64,
 }
@@ -385,8 +388,10 @@ impl MeasureScreen {
             buffer_real_time: None,
             completed_notified: false,
             count_rate_plot,
+            count_rate_plot_fp: None,
             detectors: Vec::new(),
             dose_rate_plot,
+            dose_rate_plot_fp: None,
             fg: Measurement::default(),
             fg_color,
             hours: 0,
@@ -401,6 +406,7 @@ impl MeasureScreen {
             seconds: 0,
             selected_detector: String::new(),
             spectrum_plot,
+            spectrum_plot_fp: None,
             statuses: HashMap::new(),
             time_limit_seconds: 0.0_f64,
         }
@@ -613,8 +619,11 @@ impl MeasureScreen {
         let fg_color = self.fg_color;
         let bg_color = self.bg_color;
         let spectrum_plot = &mut self.spectrum_plot;
+        let spectrum_plot_fp = &mut self.spectrum_plot_fp;
         let count_rate_plot = &mut self.count_rate_plot;
+        let count_rate_plot_fp = &mut self.count_rate_plot_fp;
         let dose_rate_plot = &mut self.dose_rate_plot;
+        let dose_rate_plot_fp = &mut self.dose_rate_plot_fp;
 
         grid_2x2(
             ui,
@@ -631,7 +640,15 @@ impl MeasureScreen {
                 {
                     quad1 = cell_ui.max_rect();
                 }
-                draw_spectrum_plot(spectrum_plot, fg, bg, fg_color, bg_color, cell_ui);
+                draw_spectrum_plot(
+                    spectrum_plot,
+                    spectrum_plot_fp,
+                    fg,
+                    bg,
+                    fg_color,
+                    bg_color,
+                    cell_ui,
+                );
             },
             |cell_ui| {
                 #[cfg(test)]
@@ -640,6 +657,7 @@ impl MeasureScreen {
                 }
                 draw_rate_plot(
                     count_rate_plot,
+                    count_rate_plot_fp,
                     RateSeries {
                         axis: &fg.rate_axis,
                         color: fg_color,
@@ -661,6 +679,7 @@ impl MeasureScreen {
                 }
                 draw_rate_plot(
                     dose_rate_plot,
+                    dose_rate_plot_fp,
                     RateSeries {
                         axis: &fg.rate_axis,
                         color: fg_color,
@@ -1231,6 +1250,7 @@ fn display_status_value(val: &str) -> String {
 
 fn draw_rate_plot(
     plot_opt: &mut Option<Plot1D>,
+    cached_fp: &mut Option<u64>,
     fg: RateSeries<'_>,
     bg: RateSeries<'_>,
     delay: f64,
@@ -1239,27 +1259,31 @@ fn draw_rate_plot(
     let Some(plot) = plot_opt else {
         return;
     };
-    plot.clear();
+    let fp = rate_plot_fingerprint(&fg, &bg, delay);
+    if *cached_fp != Some(fp) {
+        plot.clear();
 
-    for (label, series) in [("Foreground", fg), ("Background", bg)] {
-        let pairs: Vec<(f64, f64)> = series
-            .axis
-            .iter()
-            .zip(series.values.iter())
-            .filter(|(_, val)| val.is_finite())
-            .map(|(&x_val, &y_val)| (x_val + delay, y_val))
-            .collect();
-        if !pairs.is_empty() {
-            let px: Vec<f64> = pairs.iter().map(|pair| pair.0).collect();
-            let py: Vec<f64> = pairs.iter().map(|pair| pair.1).collect();
-            plot.add_curve_with_legend_and_interpolation(
-                &px,
-                &py,
-                series.color,
-                label,
-                CurveInterpolation::Linear,
-            );
+        for (label, series) in [("Foreground", fg), ("Background", bg)] {
+            let pairs: Vec<(f64, f64)> = series
+                .axis
+                .iter()
+                .zip(series.values.iter())
+                .filter(|(_, val)| val.is_finite())
+                .map(|(&x_val, &y_val)| (x_val + delay, y_val))
+                .collect();
+            if !pairs.is_empty() {
+                let px: Vec<f64> = pairs.iter().map(|pair| pair.0).collect();
+                let py: Vec<f64> = pairs.iter().map(|pair| pair.1).collect();
+                plot.add_curve_with_legend_and_interpolation(
+                    &px,
+                    &py,
+                    series.color,
+                    label,
+                    CurveInterpolation::Linear,
+                );
+            }
         }
+        *cached_fp = Some(fp);
     }
 
     plot.show(ui);
@@ -1267,6 +1291,7 @@ fn draw_rate_plot(
 
 fn draw_spectrum_plot(
     plot_opt: &mut Option<Plot1D>,
+    cached_fp: &mut Option<u64>,
     fg: &Measurement,
     bg: &Measurement,
     fg_color: Color32,
@@ -1276,32 +1301,37 @@ fn draw_spectrum_plot(
     let Some(plot) = plot_opt else {
         return;
     };
-    plot.clear();
+    let fp = spectrum_plot_fingerprint(fg, bg, fg_color, bg_color);
+    if *cached_fp != Some(fp) {
+        plot.clear();
 
-    for (label, meas, color) in [("Foreground", fg, fg_color), ("Background", bg, bg_color)] {
-        if let (Some(x_vals), Some(y_vals)) = (&meas.x_axis, &meas.spectrum)
-            && !x_vals.is_empty()
-            && x_vals.len() == y_vals.len()
-        {
-            let div = meas.live_time.max(1.0_f64);
-            let scaled: Vec<f64> = y_vals.iter().map(|&val| val / div).collect();
+        for (label, meas, color) in [("Foreground", fg, fg_color), ("Background", bg, bg_color)] {
+            if let (Some(x_vals), Some(y_vals)) = (&meas.x_axis, &meas.spectrum)
+                && !x_vals.is_empty()
+                && x_vals.len() == y_vals.len()
+            {
+                let div = meas.live_time.max(1.0_f64);
+                let scaled: Vec<f64> = y_vals.iter().map(|&val| val / div).collect();
 
-            let fill_color = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 80);
-            let fill_h = plot.add_curve(x_vals, &scaled, fill_color);
-            let mut fill_spec = CurveSpec::new(x_vals, &scaled, fill_color);
-            fill_spec.line_style = LineStyle::None;
-            fill_spec.fill = true;
-            fill_spec.interpolation = CurveInterpolation::StepMid;
-            plot.update_curve_spec(fill_h, fill_spec);
+                let fill_color =
+                    Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 80);
+                let fill_h = plot.add_curve(x_vals, &scaled, fill_color);
+                let mut fill_spec = CurveSpec::new(x_vals, &scaled, fill_color);
+                fill_spec.line_style = LineStyle::None;
+                fill_spec.fill = true;
+                fill_spec.interpolation = CurveInterpolation::StepMid;
+                plot.update_curve_spec(fill_h, fill_spec);
 
-            plot.add_curve_with_legend_and_interpolation(
-                x_vals,
-                &scaled,
-                color,
-                label,
-                CurveInterpolation::StepMid,
-            );
+                plot.add_curve_with_legend_and_interpolation(
+                    x_vals,
+                    &scaled,
+                    color,
+                    label,
+                    CurveInterpolation::StepMid,
+                );
+            }
         }
+        *cached_fp = Some(fp);
     }
 
     plot.show(ui);
@@ -1388,6 +1418,63 @@ fn format_summary(fg: &Measurement, bg: &Measurement, spectrum_update_delay: f64
         bg.accumulated_dose,
         bg.mean_dose_rate,
     )
+}
+
+fn rate_plot_fingerprint(fg: &RateSeries<'_>, bg: &RateSeries<'_>, delay: f64) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mix = |mut acc: u64, val: u64| -> u64 {
+        acc ^= val;
+        acc.wrapping_mul(FNV_PRIME)
+    };
+    let mut hash = mix(FNV_OFFSET, delay.to_bits());
+    for series in [fg, bg] {
+        hash = mix(hash, series.axis.len() as u64);
+        hash = mix(hash, series.values.len() as u64);
+        hash = mix(hash, series.values.as_ptr() as usize as u64);
+        hash = mix(hash, series.values.first().map_or(0, |val| val.to_bits()));
+        hash = mix(hash, series.values.last().map_or(0, |val| val.to_bits()));
+        hash = mix(
+            hash,
+            u64::from(u32::from_le_bytes(series.color.to_array())),
+        );
+    }
+    hash
+}
+
+fn spectrum_plot_fingerprint(
+    fg: &Measurement,
+    bg: &Measurement,
+    fg_color: Color32,
+    bg_color: Color32,
+) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0100_0000_01b3;
+    let mix = |mut acc: u64, val: u64| -> u64 {
+        acc ^= val;
+        acc.wrapping_mul(FNV_PRIME)
+    };
+    let mut hash = FNV_OFFSET;
+    for (meas, color) in [(fg, fg_color), (bg, bg_color)] {
+        hash = mix(hash, u64::from(u32::from_le_bytes(color.to_array())));
+        hash = mix(hash, meas.live_time.to_bits());
+        hash = mix(hash, meas.accumulated_counts.to_bits());
+        if let Some(x_vals) = &meas.x_axis {
+            hash = mix(hash, x_vals.len() as u64);
+            hash = mix(hash, x_vals.as_ptr() as usize as u64);
+        } else {
+            hash = mix(hash, 0);
+        }
+        if let Some(y_vals) = &meas.spectrum {
+            hash = mix(hash, y_vals.len() as u64);
+            hash = mix(hash, y_vals.as_ptr() as usize as u64);
+            hash = mix(hash, y_vals.first().map_or(0, |val| val.to_bits()));
+            hash = mix(hash, y_vals.last().map_or(0, |val| val.to_bits()));
+        } else {
+            hash = mix(hash, 0);
+        }
+    }
+    hash
 }
 
 #[cfg(test)]
