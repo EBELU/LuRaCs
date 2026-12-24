@@ -59,6 +59,8 @@ pub struct SpectrumPlotState {
     /// Named vertical spectral feature markers drawn on the plot.
     pub feature_lines: HashMap<String, FeatureLine>,
     pub(super) last_live_drag_eval: Option<(String, (f64, f64))>,
+    /// Last rendered `rsplot` inner plot canvas rectangle in screen coordinates.
+    pub last_plot_area: Option<egui::Rect>,
     /// Whether the Y-axis uses a base-10 logarithmic scale.
     pub log: bool,
     /// Pre-drag bounds of `norm_roi` held steady while the user drags or resizes that ROI,
@@ -341,6 +343,7 @@ impl SpectrumPlotState {
             cursor_x: 250.0_f64,
             feature_lines: HashMap::new(),
             last_live_drag_eval: None,
+            last_plot_area: None,
             log: false,
             norm_drag_bound: None,
             norm_roi: None,

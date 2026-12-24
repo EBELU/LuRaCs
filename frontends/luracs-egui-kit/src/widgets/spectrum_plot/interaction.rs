@@ -410,6 +410,7 @@ pub(super) fn refresh_cursor_state(
 
 pub(super) fn render_plot_overlays(ui: &mut egui::Ui, ctx: &mut PlotOverlayCtx<'_>) {
     let transform = &ctx.response.transform;
+    ctx.state.last_plot_area = Some(transform.area);
     let roi_modal_was_open = ctx.state.roi_view.edit_draft.is_some();
     let x_to_px = |x_kev: f64| transform.data_to_pixel(x_kev, 0.0_f64).x;
     let px_to_x = |px_x: f32| {

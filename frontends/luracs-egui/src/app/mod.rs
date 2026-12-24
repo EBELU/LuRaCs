@@ -331,8 +331,29 @@ impl EguiApp {
         io_manager: IoManager,
         log_buffer: Arc<LogBuffer>,
     ) -> Self {
+        Self::new_headless_with_render_state(
+            None,
+            settings,
+            run_manager,
+            spectrum_manager,
+            spectrogram_manager,
+            io_manager,
+            log_buffer,
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn new_headless_with_render_state(
+        render_state: Option<RenderState>,
+        settings: SharedSettings,
+        run_manager: RunManager,
+        spectrum_manager: SpectrumManager,
+        spectrogram_manager: SpectrogramManager,
+        io_manager: IoManager,
+        log_buffer: Arc<LogBuffer>,
+    ) -> Self {
         Self::build(AppBuildArgs {
-            render_state: None,
+            render_state,
             egui_ctx: None,
             settings,
             run_manager,
