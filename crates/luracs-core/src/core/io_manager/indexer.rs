@@ -6,6 +6,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 
+use rayon::prelude::*;
 use serde_json::Value;
 
 use crate::core::events::{FileIndexEvent, IndexKind};
@@ -329,12 +330,7 @@ impl Indexer {
     }
 
     fn load(&self, path: &Path) -> IoManagerResult<IndexedFile> {
-        Ok(match &self.parser_kind {
-            ParserKind::Xml { meta_only } => {
-                IndexedFile::Xml(Box::new(XmlParser::open(path, *meta_only)?))
-            }
-            ParserKind::Db => IndexedFile::Db(DbParser::open(path)?),
-        })
+        load_indexed_file(self.parser_kind, path)
     }
 
     /// Creates an empty [`Indexer`] for `kind` scanning files matching `path_pattern`.
@@ -359,6 +355,27 @@ impl Indexer {
         self.registry.keys()
     }
 
+    fn record_loaded_entry(
+        &mut self,
+        entry: PathBuf,
+        result: IoManagerResult<IndexedFile>,
+    ) -> bool {
+        match result {
+            Ok(item) => {
+                self.registry.insert(entry.clone(), item);
+                self.events.push_back(FileIndexEvent::ItemAdded {
+                    which: self.kind,
+                    path: entry,
+                });
+                true
+            }
+            Err(err) => {
+                tracing::warn!(path = %entry.display(), error = %err, "Indexer failed to load file");
+                false
+            }
+        }
+    }
+
     /// Renames `old_name` to `new_name` on disk (overwriting an existing target) and reindexes.
     ///
     /// # Errors
@@ -377,9 +394,13 @@ impl Indexer {
         Ok(())
     }
 
-    /// Scans `path_pattern`, loads any newly discovered files, and emits [`FileIndexEvent::ItemAdded`]
+    /// Scans `path_pattern`, loads any newly discovered files (in parallel for
+    /// multi-file cold/bulk batches), and emits [`FileIndexEvent::ItemAdded`]
     /// followed by [`FileIndexEvent::IndexUpdated`] if at least one file was added.
     pub fn run_index(&mut self) {
+        /// Minimum batch size before fanning out across `rayon` worker threads.
+        const PARALLEL_THRESHOLD: usize = 4;
+
         let paths = match luracs_io::match_glob_paths(&self.path_pattern) {
             Ok(paths) => paths,
             Err(err) => {
@@ -388,12 +409,39 @@ impl Indexer {
             }
         };
 
+        let new_paths: Vec<PathBuf> = paths
+            .into_iter()
+            .filter(|entry| !self.registry.contains_key(entry))
+            .collect();
+        if new_paths.is_empty() {
+            return;
+        }
+
         let mut added = 0_usize;
-        for entry in paths {
-            if self.try_index_entry(entry) {
-                added = added.saturating_add(1);
+        if new_paths.len() >= PARALLEL_THRESHOLD {
+            let parser_kind = self.parser_kind;
+            // `into_par_iter().collect()` preserves deterministic glob order.
+            let loaded: Vec<(PathBuf, IoManagerResult<IndexedFile>)> = new_paths
+                .into_par_iter()
+                .map(|entry| {
+                    let result = load_indexed_file(parser_kind, &entry);
+                    (entry, result)
+                })
+                .collect();
+            for (entry, result) in loaded {
+                if self.record_loaded_entry(entry, result) {
+                    added = added.saturating_add(1);
+                }
+            }
+        } else {
+            for entry in new_paths {
+                let result = self.load(&entry);
+                if self.record_loaded_entry(entry, result) {
+                    added = added.saturating_add(1);
+                }
             }
         }
+
         if added > 0 {
             tracing::debug!(kind = ?self.kind, added, total = self.registry.len(), "Index updated");
             self.events
@@ -414,26 +462,6 @@ impl Indexer {
         self.registry.remove(&new_path);
         self.run_index();
         Ok(new_path)
-    }
-
-    fn try_index_entry(&mut self, entry: PathBuf) -> bool {
-        if self.registry.contains_key(&entry) {
-            return false;
-        }
-        match self.load(&entry) {
-            Ok(item) => {
-                self.registry.insert(entry.clone(), item);
-                self.events.push_back(FileIndexEvent::ItemAdded {
-                    which: self.kind,
-                    path: entry,
-                });
-                true
-            }
-            Err(err) => {
-                tracing::warn!(path = %entry.display(), error = %err, "Indexer failed to load file");
-                false
-            }
-        }
     }
 
     /// Updates an existing indexed item by saving the replacement before removing `old_key`.
@@ -469,4 +497,13 @@ impl Indexer {
         self.save_fn = Some(save_fn);
         self
     }
+}
+
+fn load_indexed_file(parser_kind: ParserKind, path: &Path) -> IoManagerResult<IndexedFile> {
+    Ok(match parser_kind {
+        ParserKind::Xml { meta_only } => {
+            IndexedFile::Xml(Box::new(XmlParser::open(path, meta_only)?))
+        }
+        ParserKind::Db => IndexedFile::Db(DbParser::open(path)?),
+    })
 }
