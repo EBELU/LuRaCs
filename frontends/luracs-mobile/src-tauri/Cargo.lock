@@ -2765,6 +2765,7 @@ dependencies = [
  "luracs-numerics",
  "ndarray",
  "nuclide",
+ "rayon",
  "rusqlite",
  "serde",
  "serde_json",
@@ -4007,9 +4008,9 @@ dependencies = [
 
 [[package]]
 name = "rslmfit"
-version = "0.4.0"
+version = "0.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "712d96bccbf3c19f4e6c270f1f3f50ac083795bcead7965578b47f9ce4b57673"
+checksum = "842ede6af3f6a35e98643be19360fc73b04affa8387e384a6a28792dd0fa593d"
 dependencies = [
  "libm",
  "nalgebra",
