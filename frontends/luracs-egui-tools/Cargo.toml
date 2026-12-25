@@ -10,7 +10,7 @@ craft-keymap = { workspace = true, features = ["egui"] }
 craft-theme = { workspace = true }
 craft-ui-contract = { workspace = true }
 craft-ui-widgets = { workspace = true }
-eframe = { workspace = true, features = ["default_fonts", "system_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
+eframe = { workspace = true, features = ["system_fonts", "clipboard", "links", "wayland", "x11", "wgpu", "persistence", "serde"] }
 iridium = { workspace = true }
 jiff = { workspace = true, features = ["serde"] }
 luracs-core = { workspace = true }
