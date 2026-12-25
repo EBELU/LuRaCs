@@ -1,0 +1,2 @@
+# architecture/
+The content in this directory was automatically written with AI tools. It is in intended to be a comprehensive and compact overview of the whole project. For a more intuitive introduction see the developers guide.. 
