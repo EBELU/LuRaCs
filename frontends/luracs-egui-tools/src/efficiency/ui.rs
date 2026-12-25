@@ -99,7 +99,7 @@ impl EfficiencyWindow {
                 let plot_h = pane_ui.available_height().max(1.0);
                 pane_ui.allocate_ui(egui::vec2(plot_w, plot_h), |alloc_ui| {
                     if let Some(plot) = &mut win.plot {
-                        plot.show(alloc_ui);
+                        drop(luracs_egui_kit::widgets::show_plot_1d(alloc_ui, plot));
                     } else {
                         alloc_ui.allocate_space(egui::vec2(plot_w, plot_h));
                     }

@@ -164,5 +164,5 @@ fn render_one_plot(
             }
         }
     }
-    plot.show(ui);
+    drop(luracs_egui_kit::widgets::show_plot_1d(ui, plot));
 }

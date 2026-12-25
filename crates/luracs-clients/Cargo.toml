@@ -27,7 +27,7 @@ digidart = { workspace = true, default-features = false, features = ["usb", "ser
 tokio-serial = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
+rustix = { version = "1.1", default-features = false, features = ["std", "net"] }
 
 [dev-dependencies]
 proptest = { workspace = true }

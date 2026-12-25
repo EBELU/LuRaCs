@@ -389,7 +389,7 @@ impl CalibrationWindow {
         let plot_w = ui.available_width().max(1.0);
         ui.allocate_ui(egui::vec2(plot_w, plot_h), |ui| {
             if let Some(plot) = &mut self.plot {
-                plot.show(ui);
+                drop(luracs_egui_kit::widgets::show_plot_1d(ui, plot));
             } else {
                 ui.allocate_space(egui::vec2(plot_w, plot_h));
             }

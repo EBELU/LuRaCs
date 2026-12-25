@@ -21,6 +21,9 @@ use iridium::NuclideId;
 use rsplot::Plot1D;
 
 use super::apply_histogram_y_margins;
+use super::plot_bounds::f64_to_f32;
+use super::plot_export::show_plot_1d_with_mode;
+use super::roi_view::should_suppress_plot_pan;
 use super::spectrum_bkg_options::{BkgOverlayOptions, CachedBkgEval};
 use crate::theme_egui::ResolvedPlotColorsExt as _;
 use crate::widgets::LegendEntry;
@@ -331,8 +334,8 @@ impl SpectrumPlotState {
         let plot = render_state.map(|rs| {
             let mut plot = Plot1D::new(rs, plot_id);
             apply_histogram_y_margins(&mut plot);
-            // Disable left-drag rectangle zoom; keep wheel zoom and ROI drag working.
-            plot.set_interaction_mode(rsplot::PlotInteractionMode::Select);
+            // Default to M1 pan (no box-zoom); ROI drags dynamically yield to Select mode.
+            plot.set_interaction_mode(rsplot::PlotInteractionMode::Pan);
             plot.set_x_min_pos(Some(0.0_f64));
             plot_builder::apply_y_axis_lock(&mut plot, true);
             plot
@@ -591,10 +594,14 @@ pub fn render(
         plot.set_auto_reset_zoom(false);
     }
 
+    let Some(x_limits) = state.plot.as_ref().map(|plot| plot.x_limits()) else {
+        return;
+    };
+    let mode = resolve_plot_interaction_mode(ui, state, roi_manager, x_limits);
     let Some(plot) = state.plot.as_mut() else {
         return;
     };
-    let response = plot.show(ui);
+    let response = show_plot_1d_with_mode(ui, plot, mode);
     let legend_entries = std::mem::take(&mut state.cached_legend_entries);
     interaction::render_plot_overlays(
         ui,
@@ -609,6 +616,39 @@ pub fn render(
         },
     );
     state.cached_legend_entries = legend_entries;
+}
+
+fn resolve_plot_interaction_mode(
+    ui: &egui::Ui,
+    state: &SpectrumPlotState,
+    roi_manager: &RoiManager,
+    x_limits: (f64, f64),
+) -> rsplot::PlotInteractionMode {
+    let (x_lo, x_hi) = x_limits;
+    if let Some(plot_area) = state.last_plot_area
+        && (x_hi - x_lo).abs() > f64::EPSILON
+    {
+        let x_to_px = |x: f64| -> f32 {
+            let frac = ((x - x_lo) / (x_hi - x_lo)).clamp(-4.0_f64, 5.0_f64);
+            plot_area.left() + f64_to_f32(frac * f64::from(plot_area.width()))
+        };
+        if should_suppress_plot_pan(
+            ui,
+            plot_area,
+            roi_manager,
+            state.owned_spectrum.as_deref(),
+            &state.roi_view,
+            &x_to_px,
+        ) {
+            return rsplot::PlotInteractionMode::Select;
+        }
+        return rsplot::PlotInteractionMode::Pan;
+    }
+    if state.roi_view.interaction.is_active() || ui.input(|inp| inp.modifiers.shift) {
+        rsplot::PlotInteractionMode::Select
+    } else {
+        rsplot::PlotInteractionMode::Pan
+    }
 }
 
 /// Updates `state.bkg_mode`, keeping `CPS` normalization, ROI subtraction state, and Y bounds synced.
