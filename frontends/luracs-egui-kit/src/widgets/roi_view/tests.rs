@@ -1267,4 +1267,38 @@ fn verify_modal_reopen_resets_movable(
         Some(original_roi.movable),
         "re-opening edit_draft for the same tag after external clear must not leak stale movable state"
     );
+    assert_eq!(
+        harness
+            .state()
+            .view
+            .edit_draft
+            .as_ref()
+            .map(|draft| draft.show_extended_nuclides),
+        Some(false),
+        "ROI editor nuclide picker must default to Common scope"
+    );
+    harness.get_by_label("Extended").click();
+    harness.step();
+    assert_eq!(
+        harness
+            .state()
+            .view
+            .edit_draft
+            .as_ref()
+            .map(|draft| draft.show_extended_nuclides),
+        Some(true),
+        "clicking Extended radio button must widen ROI nuclide picker scope"
+    );
+    harness.get_by_label("Common").click();
+    harness.step();
+    assert_eq!(
+        harness
+            .state()
+            .view
+            .edit_draft
+            .as_ref()
+            .map(|draft| draft.show_extended_nuclides),
+        Some(false),
+        "clicking Common radio button must restore ROI nuclide picker scope"
+    );
 }

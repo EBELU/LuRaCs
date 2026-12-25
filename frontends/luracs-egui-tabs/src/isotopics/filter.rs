@@ -64,15 +64,23 @@ pub struct NuclideFilterOptions {
     pub min_half_life: MinHalfLifeFilter,
     /// Required emitted radiation kind filter.
     pub radiation: RadiationFilter,
+    /// Whether to show only curated common radionuclides or the full extended library.
+    pub scope: NuclideScope,
     /// Nuclear data evaluation source filter.
     pub source: SourceFilter,
 }
 
 impl NuclideFilterOptions {
-    /// Returns `true` if any filter option differs from [`Self::default`].
+    /// Returns `true` if any popover filter option differs from [`Self::default`].
     #[must_use]
     pub fn is_active(&self) -> bool {
-        *self != Self::default()
+        let default = Self::default();
+        self.hide_no_emissions != default.hide_no_emissions
+            || self.include_chains != default.include_chains
+            || self.include_isomers != default.include_isomers
+            || self.min_half_life != default.min_half_life
+            || self.radiation != default.radiation
+            || self.source != default.source
     }
 }
 
@@ -84,9 +92,20 @@ impl Default for NuclideFilterOptions {
             include_isomers: true,
             min_half_life: MinHalfLifeFilter::Any,
             radiation: RadiationFilter::All,
+            scope: NuclideScope::Common,
             source: SourceFilter::All,
         }
     }
+}
+
+/// Curated-common vs full-extended catalog scope for the nuclide browser.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum NuclideScope {
+    /// Curated set of commonly measured industrial, calibration, NORM, and medical nuclides.
+    #[default]
+    Common,
+    /// Full nuclear data library.
+    Extended,
 }
 
 /// Radiation-type filter for the nuclide browser list.
@@ -174,6 +193,7 @@ pub(super) enum RowItem {
         has_photons: bool,
         has_xray: bool,
         id: NuclideId,
+        is_common: bool,
         source: DataSource,
     },
 }
@@ -428,6 +448,7 @@ pub(super) fn render_filter_selects(
 fn row_matches_options(row: &RowItem, opts: NuclideFilterOptions) -> bool {
     let RowItem::Nuclide {
         id,
+        is_common,
         source,
         half_life_s,
         emissions_count,
@@ -437,7 +458,8 @@ fn row_matches_options(row: &RowItem, opts: NuclideFilterOptions) -> bool {
         return opts.include_chains;
     };
 
-    if (!opts.include_isomers && !id.is_ground_state())
+    if (opts.scope == NuclideScope::Common && !*is_common)
+        || (!opts.include_isomers && !id.is_ground_state())
         || (opts.hide_no_emissions && *emissions_count == 0)
         || !opts.source.matches(*source)
         || !row_matches_radiation(row, opts.radiation)

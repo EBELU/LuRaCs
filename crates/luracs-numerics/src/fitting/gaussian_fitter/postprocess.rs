@@ -2,7 +2,7 @@ use std::ops::AddAssign;
 
 use nalgebra::{DMatrix, DVector};
 use rslmfit::models::{Bortel, CrystalBall, Hypermet, Voigt};
-use rslmfit::{Component as _, EvalScratch, FitReport, Objective, Weights};
+use rslmfit::{Component as _, EvalScratch, FitReport, Objective, ParamId, Weights};
 
 use super::continuum::build_continuum_shape;
 use super::model::{ComposedRoiModel, PeakHandle};
@@ -137,12 +137,19 @@ fn build_fit_quality(
     diag_y: &[f64],
     weights: &Weights,
 ) -> FitQuality {
-    let p_value = report
-        .kaastra_gof(x_region)
-        .ok()
-        .map(|kaastra| kaastra.p_value)
-        .filter(|val| val.is_finite())
-        .or(report.p_value);
+    let p_value = if matches!(
+        report.objective(),
+        Objective::PoissonCash | Objective::PoissonWStat { .. }
+    ) {
+        report
+            .kaastra_gof(x_region)
+            .ok()
+            .map(|kaastra| kaastra.p_value)
+            .filter(|val| val.is_finite())
+            .or(report.p_value)
+    } else {
+        report.p_value
+    };
     let diag = report.diagnostics(x_region, diag_y, weights).ok();
     FitQuality {
         derived_fwhm: None,
@@ -270,28 +277,11 @@ fn compute_peak_area_and_grad(
 ) -> (f64, DVector<f64>) {
     let peak_arity = peak_slice.len();
     let n_pts = x_region.len();
-
-    // For Hypermet, evaluate net photopeak sum excluding the non-integrable Compton step!
-    let g_arr = if fit_type == FitType::Hypermet {
-        let mut net_buf = vec![0.0_f64; n_pts];
-        let net_params = [
-            peak_slice.first().copied().unwrap_or(0.0_f64),
-            peak_slice.get(1).copied().unwrap_or(0.0_f64),
-            peak_slice.get(2).copied().unwrap_or(0.0_f64),
-            peak_slice.get(3).copied().unwrap_or(0.0_f64),
-            peak_slice.get(4).copied().unwrap_or(0.0_f64),
-            0.0_f64,
-        ];
-        Hypermet::new("hm_").eval_into(x_region, &net_params, &mut net_buf);
-        net_buf
-    } else {
-        peak.eval(x_region)
-    };
-    let peak_area: f64 = g_arr.iter().sum();
-
     let mut grad = DVector::zeros(peak_arity);
-    match fit_type {
+
+    let peak_area = match fit_type {
         FitType::Gaussian | FitType::None => {
+            let g_arr = peak.eval(x_region);
             let amp = peak_slice.first().copied().unwrap_or(1.0_f64);
             let mu_val = peak_slice.get(1).copied().unwrap_or(0.0_f64);
             let sigma_val = peak_slice.get(2).copied().unwrap_or(1.0_f64);
@@ -308,6 +298,7 @@ fn compute_peak_area_and_grad(
                     *slot = (gi * z_score * z_score).mul_add(inv_s, *slot);
                 }
             }
+            g_arr.iter().sum()
         }
         FitType::SkewedGaussian => {
             let mut vals_buf = vec![0.0_f64; n_pts];
@@ -319,6 +310,7 @@ fn compute_peak_area_and_grad(
                 &mut jac_buf,
             );
             sum_jacobian_columns(&jac_buf, n_pts, 4, &mut grad);
+            vals_buf.iter().sum()
         }
         FitType::Voigt => {
             let mut vals_buf = vec![0.0_f64; n_pts];
@@ -330,6 +322,7 @@ fn compute_peak_area_and_grad(
                 &mut jac_buf,
             );
             sum_jacobian_columns(&jac_buf, n_pts, 4, &mut grad);
+            vals_buf.iter().sum()
         }
         FitType::CrystalBall => {
             let mut vals_buf = vec![0.0_f64; n_pts];
@@ -341,8 +334,10 @@ fn compute_peak_area_and_grad(
                 &mut jac_buf,
             );
             sum_jacobian_columns(&jac_buf, n_pts, 5, &mut grad);
+            vals_buf.iter().sum()
         }
         FitType::Hypermet => {
+            // Evaluate net photopeak sum and Jacobian in one pass, excluding the Compton step.
             let mut vals_buf = vec![0.0_f64; n_pts];
             let mut jac_buf = vec![0.0_f64; n_pts.saturating_mul(6)];
             let net_params = [
@@ -360,8 +355,9 @@ fn compute_peak_area_and_grad(
                 &mut jac_buf,
             );
             sum_jacobian_columns(&jac_buf, n_pts, 5, &mut grad);
+            vals_buf.iter().sum()
         }
-    }
+    };
 
     (peak_area, grad)
 }
@@ -479,7 +475,7 @@ fn extract_peaks_and_cov(
     flank_poly_cov: Option<&DMatrix<f64>>,
     poly_order: usize,
 ) -> FitterResult<(Vec<f64>, DMatrix<f64>)> {
-    let mut all_names: Vec<String> = Vec::new();
+    let mut all_names: Vec<ParamId> = Vec::new();
     let mut flat: Vec<f64> = Vec::new();
 
     for handle in &spec.peaks {
@@ -492,7 +488,7 @@ fn extract_peaks_and_cov(
         }
     }
 
-    let name_refs: Vec<&str> = all_names.iter().map(String::as_str).collect();
+    let name_refs: Vec<&str> = all_names.iter().map(ParamId::as_str).collect();
     let mut cov = sub_covariance(report, &name_refs).unwrap_or_else(|| {
         let mut diag = DMatrix::zeros(flat.len(), flat.len());
         for (idx, name) in all_names.iter().enumerate() {
@@ -505,9 +501,17 @@ fn extract_peaks_and_cov(
     });
 
     // In FlankLocked mode, propagate the flank background covariance into the peak covariance
-    // using the exact compiled rslmfit tape Jacobian (supports both Gaussian and SkewedGaussian).
+    // using the exact physical-parameter Jacobian (supports all peak shapes).
     if !use_joint_continuum && let (Some(_), Some(poly_cov)) = (flank_bkg, flank_poly_cov) {
-        cov = propagate_background_covariance(spec, report, x_region, &cov, poly_cov, poly_order)?;
+        cov = propagate_background_covariance(
+            spec,
+            report,
+            x_region,
+            &flat,
+            &cov,
+            poly_cov,
+            poly_order,
+        )?;
     }
 
     Ok((flat, cov))
@@ -572,20 +576,13 @@ fn extract_per_peak_derived(
         .collect()
 }
 
-/// Computes the column-equilibrated Moore-Penrose pseudoinverse `J^+ = (J^T J)^+ J^T`
-/// directly via bounded thin SVD of `J`, avoiding `J^T J` condition-number squaring
-/// and `f64` overflow/NaN inside `nalgebra::linalg::svd`.
-fn equilibrated_jacobian_pinv(
-    jac_flat: &[f64],
-    n_rows: usize,
-    n_params: usize,
+/// Computes `J^+ * design` directly via column-equilibrated thin SVD of `J` without
+/// materializing the full `n_params x n_rows` pseudoinverse matrix `J^+`.
+fn equilibrated_pinv_mul_design(
+    mut jac_scaled: DMatrix<f64>,
+    design: &DMatrix<f64>,
 ) -> Option<DMatrix<f64>> {
-    let mut jac_scaled = DMatrix::from_fn(n_rows, n_params, |row, col| {
-        jac_flat
-            .get(col.saturating_mul(n_rows).saturating_add(row))
-            .copied()
-            .unwrap_or(0.0_f64)
-    });
+    let n_params = jac_scaled.ncols();
     if !jac_scaled.iter().all(|val| val.is_finite()) {
         return None;
     }
@@ -619,63 +616,116 @@ fn equilibrated_jacobian_pinv(
         return None;
     }
     let tol = sing_vals.iter().copied().fold(0.0_f64, f64::max) * 1e-10_f64;
-    let s_inv = DVector::from_iterator(
-        sing_vals.len(),
-        sing_vals
-            .iter()
-            .map(|&sv| if sv > tol { 1.0_f64 / sv } else { 0.0_f64 }),
-    );
-    let mut diag_ut = DMatrix::zeros(sing_vals.len(), n_rows);
-    DMatrix::from_diagonal(&s_inv).mul_to(&u_mat.transpose(), &mut diag_ut);
-    let mut proj = DMatrix::zeros(n_params, n_rows);
-    vt_mat.transpose().mul_to(&diag_ut, &mut proj);
-    for (row_idx, &scale) in d_inv.iter().enumerate() {
-        proj.row_mut(row_idx).scale_mut(scale);
+    let n_terms = design.ncols();
+    let mut ut_design = DMatrix::zeros(sing_vals.len(), n_terms);
+    u_mat.tr_mul_to(design, &mut ut_design);
+    for (row_idx, &sv) in sing_vals.iter().enumerate() {
+        let scale = if sv > tol { 1.0_f64 / sv } else { 0.0_f64 };
+        ut_design.row_mut(row_idx).scale_mut(scale);
     }
-    Some(proj)
+    let mut proj_design = DMatrix::zeros(n_params, n_terms);
+    vt_mat.tr_mul_to(&ut_design, &mut proj_design);
+    for (row_idx, &scale) in d_inv.iter().enumerate() {
+        proj_design.row_mut(row_idx).scale_mut(scale);
+    }
+    Some(proj_design)
+}
+
+fn fill_additive_peak_jacobian(
+    peaks: &[PeakHandle],
+    x_region: &[f64],
+    peak_flat: &[f64],
+    n_params: usize,
+) -> Option<DMatrix<f64>> {
+    let n_rows = x_region.len();
+    let mut jac_mat = DMatrix::zeros(n_rows, n_params);
+    let mut vals_buf = vec![0.0_f64; n_rows];
+    let mut col_offset = 0_usize;
+
+    for handle in peaks {
+        let arity = match handle {
+            PeakHandle::Gaussian(_) => 3,
+            PeakHandle::Bortel(_) | PeakHandle::Voigt(_) => 4,
+            PeakHandle::CrystalBall(_) => 5,
+            PeakHandle::Hypermet(_) => 6,
+        };
+        let end = col_offset.saturating_add(arity);
+        let p_slice = peak_flat.get(col_offset..end)?;
+        let out_slice = jac_mat
+            .as_mut_slice()
+            .get_mut(col_offset.saturating_mul(n_rows)..end.saturating_mul(n_rows))?;
+        let ok = match handle {
+            PeakHandle::Gaussian(gauss) => {
+                gauss.eval_and_jacobian_into(x_region, p_slice, &mut vals_buf, out_slice)
+            }
+            PeakHandle::Bortel(bortel) => {
+                bortel.eval_and_jacobian_into(x_region, p_slice, &mut vals_buf, out_slice)
+            }
+            PeakHandle::Voigt(voigt) => {
+                voigt.eval_and_jacobian_into(x_region, p_slice, &mut vals_buf, out_slice)
+            }
+            PeakHandle::CrystalBall(cb_model) => {
+                cb_model.eval_and_jacobian_into(x_region, p_slice, &mut vals_buf, out_slice)
+            }
+            PeakHandle::Hypermet(hm_model) => {
+                hm_model.eval_and_jacobian_into(x_region, p_slice, &mut vals_buf, out_slice)
+            }
+        };
+        if !ok {
+            return None;
+        }
+        col_offset = end;
+    }
+    (col_offset == n_params).then_some(jac_mat)
 }
 
 fn propagate_background_covariance(
     spec: &ComposedRoiModel,
     report: &FitReport<f64>,
     x_region: &[f64],
+    peak_flat: &[f64],
     cov: &DMatrix<f64>,
     poly_cov: &DMatrix<f64>,
     poly_order: usize,
 ) -> FitterResult<DMatrix<f64>> {
-    // Compile an unconstrained copy of the peak-only model at the converged parameters
-    // to obtain the exact physical-parameter Jacobian J = ∂f/∂θ.
-    let mut phys_params = spec
-        .model
-        .make_params()
-        .map_err(|_err| FitError::NonPhysical("failed to initialize peak model for propagation"))?;
-    for handle in &spec.peaks {
-        for name in handle.param_names() {
-            let val = report.value(name.as_str()).map_err(|_err| {
-                FitError::NonPhysical("missing parameter in background propagation")
-            })?;
-            let entry = phys_params
-                .set(name.as_str(), val)
-                .map_err(|_err| FitError::NonPhysical("failed to set parameter in propagation"))?;
-            entry.min = f64::NEG_INFINITY;
-            entry.max = f64::INFINITY;
-            entry.vary = true;
-        }
-    }
-    let compiled = spec.model.compile(&phys_params).map_err(|_err| {
-        FitError::NonPhysical("failed to compile model for background propagation")
-    })?;
     let n_rows = x_region.len();
-    let n_params = compiled.n_free();
-    if n_params != cov.nrows() {
-        return Ok(cov.clone());
-    }
-    let mut scratch = EvalScratch::new(&compiled, n_rows);
-    let (_, jac_flat) = compiled
-        .eval_and_jacobian(&mut scratch, x_region, compiled.initial_phi())
-        .map_err(|_err| FitError::NonPhysical("jacobian evaluation failed in propagation"))?;
-    let Some(proj) = equilibrated_jacobian_pinv(jac_flat, n_rows, n_params) else {
-        return Ok(cov.clone());
+    let n_params = cov.nrows();
+
+    // Fast path for non-bin-integrated additive peaks: evaluate each peak component's
+    // analytical Jacobian directly into the column-major DMatrix without recompiling the DAG.
+    let jac_mat = if !spec.integrated_bins
+        && let Some(direct) = fill_additive_peak_jacobian(&spec.peaks, x_region, peak_flat, n_params)
+    {
+        direct
+    } else {
+        let mut phys_params = spec
+            .model
+            .make_params()
+            .map_err(|_err| FitError::NonPhysical("failed to initialize peak model for propagation"))?;
+        for handle in &spec.peaks {
+            for name in handle.param_names() {
+                let val = report.value(name.as_str()).map_err(|_err| {
+                    FitError::NonPhysical("missing parameter in background propagation")
+                })?;
+                let entry = phys_params.set(name.as_str(), val).map_err(|_err| {
+                    FitError::NonPhysical("failed to set parameter in propagation")
+                })?;
+                entry.min = f64::NEG_INFINITY;
+                entry.max = f64::INFINITY;
+                entry.vary = true;
+            }
+        }
+        let compiled = spec.model.compile(&phys_params).map_err(|_err| {
+            FitError::NonPhysical("failed to compile model for background propagation")
+        })?;
+        if compiled.n_free() != n_params {
+            return Ok(cov.clone());
+        }
+        let mut scratch = EvalScratch::new(&compiled, n_rows);
+        let (_, jac_flat) = compiled
+            .eval_and_jacobian(&mut scratch, x_region, compiled.initial_phi())
+            .map_err(|_err| FitError::NonPhysical("jacobian evaluation failed in propagation"))?;
+        DMatrix::from_column_slice(n_rows, n_params, jac_flat)
     };
 
     let n_terms = poly_order.saturating_add(1);
@@ -689,7 +739,11 @@ fn propagate_background_covariance(
         }
     }
 
-    let mut cov_background = propagate_poly_cov_via_projection(&proj, &design, poly_cov);
+    let Some(proj_design) = equilibrated_pinv_mul_design(jac_mat, &design) else {
+        return Ok(cov.clone());
+    };
+
+    let mut cov_background = propagate_poly_cov_from_proj_design(&proj_design, poly_cov);
     AddAssign::add_assign(&mut cov_background, cov);
     if !cov_background.iter().all(|val| val.is_finite()) {
         return Ok(cov.clone());
@@ -697,19 +751,12 @@ fn propagate_background_covariance(
     Ok(cov_background)
 }
 
-/// Computes `proj * (design * poly_cov * design^T) * proj^T` associatively as
-/// `(proj * design) * poly_cov * (proj * design)^T`, reducing memory from
-/// `O(n_rows^2)` to `O(n_params * n_terms)` and time from `O(n_rows^2 * n_params)`
-/// to `O(n_rows * n_params * n_terms)`.
-fn propagate_poly_cov_via_projection(
-    proj: &DMatrix<f64>,
-    design: &DMatrix<f64>,
+fn propagate_poly_cov_from_proj_design(
+    proj_design: &DMatrix<f64>,
     poly_cov: &DMatrix<f64>,
 ) -> DMatrix<f64> {
-    let n_params = proj.nrows();
-    let n_terms = design.ncols();
-    let mut proj_design = DMatrix::zeros(n_params, n_terms);
-    proj.mul_to(design, &mut proj_design);
+    let n_params = proj_design.nrows();
+    let n_terms = proj_design.ncols();
     let mut tmp = DMatrix::zeros(n_params, n_terms);
     proj_design.mul_to(poly_cov, &mut tmp);
     let mut cov_background = DMatrix::zeros(n_params, n_params);
@@ -784,7 +831,8 @@ mod tests {
         );
 
         let naive = &proj * (&design * &poly_cov * design.transpose()) * proj.transpose();
-        let fast = propagate_poly_cov_via_projection(&proj, &design, &poly_cov);
+        let proj_design = &proj * &design;
+        let fast = propagate_poly_cov_from_proj_design(&proj_design, &poly_cov);
 
         assert_eq!(fast.shape(), naive.shape());
         for (idx, (&fast_val, &naive_val)) in fast.iter().zip(naive.iter()).enumerate() {

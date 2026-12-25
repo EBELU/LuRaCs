@@ -5,9 +5,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _, Sizing};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _, Sizing};
 use craft_ui_widgets::buttons::Button;
-use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
 use craft_ui_widgets::text::TextField;
 use eframe::egui::{self, Color32};
 use iridium::NuclideId;
@@ -15,7 +15,7 @@ use luracs_core::{NuclideLibrary, SpectrumManager};
 use luracs_egui_kit::layout::UiMetrics;
 use luracs_egui_kit::theme_egui::{FromEguiColor as _, color32_to_srgba, srgba_to_color32};
 
-use super::filter::{NuclideFilterOptions, RowItem, render_filter_selects};
+use super::filter::{NuclideFilterOptions, NuclideScope, RowItem, render_filter_selects};
 use super::IsotopicsTab;
 
 const ROW_HEIGHT: f32 = 30.0;
@@ -291,7 +291,27 @@ impl IsotopicsTab {
         let (bar_resp, search_changed, toggle_filter_menu, clear_selected) =
             self.render_nuclide_search_bar(ui, row_h, filters_active, has_selected);
 
-        if search_changed || self.filter != self.last_filter {
+        let gap_xs = luracs_egui_kit::theme_egui::tokens_from_ctx(ui.ctx())
+            .size
+            .gap_xs;
+        ui.add_space(gap_xs);
+        let prev_scope = self.filter_options.scope;
+        RadioGroup::new("Nuclide scope", Bind::bound(&mut self.filter_options.scope)).show(
+            ui,
+            |group_ui, _cx| {
+                group_ui.horizontal(|row_ui| {
+                    Radio::new(NuclideScope::Common)
+                        .label("Common")
+                        .show(row_ui);
+                    Radio::new(NuclideScope::Extended)
+                        .label("Extended")
+                        .show(row_ui);
+                });
+            },
+        );
+        let scope_changed = self.filter_options.scope != prev_scope;
+
+        if search_changed || scope_changed || self.filter != self.last_filter {
             self.update_filter(&spectrum_manager.nuclide_library);
         }
         if toggle_filter_menu {

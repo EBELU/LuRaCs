@@ -37,6 +37,8 @@ pub struct RoiEditDraft {
     pub roi_bound: (f64, f64),
     /// Currently selected parent nuclide in the emission picker, if any.
     pub selected_nuclide: Option<NuclideId>,
+    /// Whether the ROI editor nuclide picker displays the extended full library (`false` = common only).
+    pub show_extended_nuclides: bool,
     /// Identifier tag of the ROI being edited.
     pub tag: String,
     /// Statistical weighting scheme for peak fitting.
@@ -119,6 +121,7 @@ impl RoiEditDraft {
             nuclide_filter: String::new(),
             roi_bound: roi.roi_bound,
             selected_nuclide,
+            show_extended_nuclides: false,
             tag: roi.tag.clone(),
             weighting: roi.weighting,
         }

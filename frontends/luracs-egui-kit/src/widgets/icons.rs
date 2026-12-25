@@ -1,7 +1,8 @@
 //! Lucide-backed vector icons for `LuRaCs` scientific instrumentation and workbench UI.
 //!
-//! Backed by the `egui`-agnostic [`lucide_icons`] font (`2500+` glyphs, matching
-//! `craft-ui`'s default icon set and `luracs-mobile`'s `@lucide/svelte`). Implements
+//! Backed by a subset of the `egui`-agnostic [`lucide_icons`] font (containing only
+//! the glyphs referenced by [`IconId`], regenerated via `scripts/subset_lucide.py`,
+//! matching `craft-ui`'s default icon set and `luracs-mobile`'s `@lucide/svelte`). Implements
 //! [`craft_ui_contract::primitives::Glyph`] so domain icons can be passed directly into
 //! `craft-ui-widgets` and `craft-ui-panels` components as [`craft_ui_contract::primitives::IconSpec`].
 
@@ -14,6 +15,11 @@ pub use lucide_icons::Icon as LucideIcon;
 
 /// Named `egui` [`FontFamily`] registered by [`crate::theme_egui::install_ui_fonts`] for Lucide glyphs.
 pub const LUCIDE_FONT_FAMILY: &str = "lucide";
+
+/// Subsetted Lucide TrueType font bytes covering every [`IconId`] variant.
+///
+/// Regenerate with `python3 scripts/subset_lucide.py` whenever a new [`IconId`] variant is added.
+const LUCIDE_SUBSET_FONT_BYTES: &[u8] = include_bytes!("../../assets/lucide-subset.ttf");
 
 /// Domain vector icon identifiers for `LuRaCs` scientific panels, hardware, and workbench chrome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -223,7 +229,7 @@ pub fn icon_rect_in(outer: Rect, size: f32) -> Rect {
 /// Returns the embedded Lucide TrueType [`FontData`] for registration in `egui`.
 #[must_use]
 pub fn lucide_font_data() -> FontData {
-    FontData::from_static(lucide_icons::LUCIDE_FONT_BYTES)
+    FontData::from_static(LUCIDE_SUBSET_FONT_BYTES)
 }
 
 /// Paints a crisp Lucide glyph for `icon` centered inside `rect` in `color`.
@@ -325,5 +331,67 @@ mod tests {
         });
         output.textures_delta.clear();
         assert!(has_lucide, "expected `lucide` font family to be installed");
+    }
+
+    #[test]
+    fn lucide_subset_contains_all_icon_id_glyphs() {
+        let all = [
+            IconId::Atom,
+            IconId::BellCurve,
+            IconId::Bluetooth,
+            IconId::ChevronDown,
+            IconId::Close,
+            IconId::Console,
+            IconId::Cpu,
+            IconId::Crosshair,
+            IconId::Curve,
+            IconId::Docs,
+            IconId::Focus,
+            IconId::Gps,
+            IconId::Grid,
+            IconId::Info,
+            IconId::Inspector,
+            IconId::Layers,
+            IconId::Library,
+            IconId::LineChart,
+            IconId::Log,
+            IconId::Map,
+            IconId::Measure,
+            IconId::MoreHorizontal,
+            IconId::Network,
+            IconId::PeakMarker,
+            IconId::Play,
+            IconId::Plus,
+            IconId::Pulse,
+            IconId::RangeBrackets,
+            IconId::Reset,
+            IconId::Ruler,
+            IconId::Search,
+            IconId::Settings,
+            IconId::Stop,
+            IconId::Usb,
+            IconId::Waveform,
+            IconId::Waves,
+        ];
+        let ctx = eframe::egui::Context::default();
+        install_ui_fonts(&ctx, UiFont::Inter);
+        let mut missing = Vec::new();
+        let mut output = ctx.run_ui(eframe::egui::RawInput::default(), |ui| {
+            let font_id = FontId::new(16.0, FontFamily::Name(LUCIDE_FONT_FAMILY.into()));
+            ui.fonts_mut(|fonts| {
+                for icon in all {
+                    let ch = icon.unicode();
+                    let glyph = fonts.layout_no_wrap(ch.to_string(), font_id.clone(), Color32::WHITE);
+                    if glyph.rows.is_empty() || glyph.rect.width() <= 0.0 {
+                        missing.push(icon);
+                    }
+                }
+            });
+        });
+        output.textures_delta.clear();
+        assert!(
+            missing.is_empty(),
+            "lucide-subset.ttf is missing glyphs for {missing:?}; re-run `python3 scripts/subset_lucide.py`"
+        );
     }
 }

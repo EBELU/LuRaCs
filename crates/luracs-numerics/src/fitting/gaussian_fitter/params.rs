@@ -49,7 +49,7 @@ impl ComposedRoiModel {
         let (region_lo_all, region_hi_all) = bounds_extent(input.active_bounds);
         let full_span = (region_hi_all - region_lo_all).max(input.dx_reg);
 
-        self.set_peak_params(&mut params, input, &first_sigma_name, full_span)?;
+        self.set_peak_params(&mut params, input, first_sigma_name.as_str(), full_span)?;
         self.set_continuum_params(&mut params, input, is_hypermet, full_span)?;
 
         Ok(params)

@@ -1,15 +1,20 @@
 use super::config::count_to_f64;
-use super::whittaker::solve_whittaker_banded;
+use super::whittaker::{WhittakerWorkspace, solve_whittaker_banded, solve_whittaker_banded_into};
 
 pub(super) fn aspls_impl(y: &[f64], lam: f64, max_iter: usize, tol: f64) -> Vec<f64> {
     let n = y.len();
     let mut weights = vec![1.0_f64; n];
+    let mut w_new = vec![0.0_f64; n];
     let mut alpha = vec![1.0_f64; n.saturating_sub(2)];
+    let mut lam_vec = vec![lam; n.saturating_sub(2)];
     let mut fitted = y.to_vec();
+    let mut ws = WhittakerWorkspace::new(n);
 
     for _ in 0..max_iter {
-        let lam_vec: Vec<f64> = alpha.iter().map(|&scale| lam * scale).collect();
-        fitted = solve_whittaker_banded(y, &weights, &lam_vec);
+        for (dst, &scale) in lam_vec.iter_mut().zip(alpha.iter()) {
+            *dst = lam * scale;
+        }
+        solve_whittaker_banded_into(y, &weights, &lam_vec, &mut ws, &mut fitted);
 
         let mut neg_sum = 0.0_f64;
         let mut neg_sq = 0.0_f64;
@@ -32,10 +37,14 @@ pub(super) fn aspls_impl(y: &[f64], lam: f64, max_iter: usize, tol: f64) -> Vec<
             max_abs_d * 0.1_f64
         };
 
-        let mut w_new = Vec::with_capacity(n);
         let mut diff_sq = 0.0_f64;
         let mut w_sq = 0.0_f64;
-        for ((&y_val, &z_val), &w_old) in y.iter().zip(fitted.iter()).zip(weights.iter()) {
+        for (((&y_val, &z_val), &w_old), w_dst) in y
+            .iter()
+            .zip(fitted.iter())
+            .zip(weights.iter())
+            .zip(w_new.iter_mut())
+        {
             let diff = y_val - z_val;
             let wi = 1.0_f64
                 / (1.0_f64
@@ -44,7 +53,7 @@ pub(super) fn aspls_impl(y: &[f64], lam: f64, max_iter: usize, tol: f64) -> Vec<
                         .exp());
             diff_sq += (wi - w_old).powi(2);
             w_sq += w_old.powi(2);
-            w_new.push(wi);
+            *w_dst = wi;
         }
         // Adaptive per-channel smoothness: smaller penalty where residual varies sharply.
         for (alpha_slot, (&y_next, &z_next)) in alpha
@@ -54,7 +63,7 @@ pub(super) fn aspls_impl(y: &[f64], lam: f64, max_iter: usize, tol: f64) -> Vec<
             let d_abs = (y_next - z_next).abs();
             *alpha_slot = (d_abs / max_abs_d).clamp(0.05_f64, 1.0_f64);
         }
-        weights = w_new;
+        std::mem::swap(&mut weights, &mut w_new);
         if (diff_sq / w_sq.max(1e-12_f64)).sqrt() < tol {
             break;
         }
@@ -91,10 +100,12 @@ pub(super) fn beads_impl(
     let mut weights = vec![1.0_f64; n];
     let lam_vec = vec![lam; n.saturating_sub(2)];
     let mut fitted = y.to_vec();
+    let mut z_next = vec![0.0_f64; n];
+    let mut ws = WhittakerWorkspace::new(n);
     let eps = y.iter().copied().fold(0.0_f64, f64::max).max(1.0_f64) * 1e-4_f64;
 
     for _ in 0..max_iter {
-        let z_next = solve_whittaker_banded(y, &weights, &lam_vec);
+        solve_whittaker_banded_into(y, &weights, &lam_vec, &mut ws, &mut z_next);
         let mut diff_sq = 0.0_f64;
         let mut norm_sq = 0.0_f64;
         for (((&y_val, &z_new), &z_old), weight_slot) in y
@@ -114,7 +125,7 @@ pub(super) fn beads_impl(
                 1.0_f64 / (asymmetry * abs_r)
             };
         }
-        fitted = z_next;
+        std::mem::swap(&mut fitted, &mut z_next);
         if (diff_sq / norm_sq.max(1e-12_f64)).sqrt() < tol {
             break;
         }

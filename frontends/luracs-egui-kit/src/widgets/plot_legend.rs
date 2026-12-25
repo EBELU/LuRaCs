@@ -218,12 +218,14 @@ mod tests {
             LegendEntry::solid("DetX_Th_Cyklotron", Color32::from_rgb(230, 120, 40)),
             LegendEntry::dashed("DetX_Th_Cyklotron (bkg)", Color32::from_rgb(100, 180, 255)),
         ];
-        let mut harness = egui_kittest::Harness::new_ui(|ui| {
+        let ctx = egui::Context::default();
+        crate::theme_egui::install_ui_fonts(&ctx, crate::theme_egui::UiFont::Inter);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             let area =
                 Rect::from_min_size(Pos2::new(0.0_f32, 0.0_f32), Vec2::new(320.0_f32, 180.0_f32));
             draw_plot_legend(ui, area, &[]);
             draw_plot_legend(ui, area, &entries);
         });
-        harness.run();
+        output.textures_delta.clear();
     }
 }
