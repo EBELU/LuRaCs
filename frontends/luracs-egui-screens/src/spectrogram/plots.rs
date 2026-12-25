@@ -4,21 +4,25 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use eframe::egui::{self, Color32};
-use rsplot::{Colormap, HistogramAlign, ImageGeometry, LineStyle, Marker, YAxis};
+use rsplot::{
+    Colormap, HistogramAlign, ImageGeometry, LineStyle, Marker, PlotInteractionMode, YAxis,
+};
 
 use luracs_core::SpectrogramManager;
 use luracs_core::settings::Settings;
 use luracs_core::spectrogram::WrappedSpectrogramData;
 use luracs_egui_kit::events::SpectrogramCommand;
 use luracs_egui_kit::layout::UiMetrics;
-use luracs_egui_kit::widgets::padded_histogram_y_bounds_from_iter;
+use luracs_egui_kit::widgets::{
+    padded_histogram_y_bounds_from_iter, show_plot_1d, show_plot_1d_with_mode,
+};
 
 use super::helpers::{
-    apply_lut_data, energy_axis, energy_x_extent, format_y_timestamp, padded_waterfall_rows,
-    square_pixel_y_limits, z_score_waterfall_in_time,
+    apply_lut_data, energy_axis, energy_x_extent, format_y_timestamp, hit_test_sg_rois,
+    padded_waterfall_rows, square_pixel_y_limits, z_score_waterfall_in_time,
 };
 use super::rois::RoiOverlayContext;
-use super::{SgRoiPlot, SpectrogramScreen};
+use super::{SgRoiInteraction, SgRoiPlot, SpectrogramScreen};
 
 struct WaterfallGeometry {
     channels: usize,
@@ -168,7 +172,14 @@ impl SpectrogramScreen {
                 self.last_bar_plot_fp = Some(bar_fp);
             }
 
-            plot.show(ui)
+            let mode = sg_plot_interaction_mode(
+                self.last_bar_rect,
+                plot.x_limits(),
+                &self.roi_interaction,
+                spectrogram_manager,
+                ui,
+            );
+            show_plot_1d_with_mode(ui, plot, mode)
         };
 
         self.handle_and_draw_rois(
@@ -253,7 +264,7 @@ impl SpectrogramScreen {
                 plot.clear();
                 self.waterfall_cache.image_key = None;
                 self.waterfall_cache.padded_rows = None;
-                plot.show(ui);
+                drop(show_plot_1d(ui, plot));
             }
             return;
         }
@@ -296,7 +307,14 @@ impl SpectrogramScreen {
             plot.set_graph_y_limits(y_vis_min, y_vis_max, YAxis::Left);
         }
 
-        let plot_resp = plot.show(ui);
+        let mode = sg_plot_interaction_mode(
+            self.last_waterfall_rect,
+            plot.x_limits(),
+            &self.roi_interaction,
+            spectrogram_manager,
+            ui,
+        );
+        let plot_resp = show_plot_1d_with_mode(ui, plot, mode);
         let new_area = plot_resp.transform.area.size();
         if new_area.x > 1.0_f32 && new_area.y > 1.0_f32 {
             let changed = self.waterfall_cache.area.is_none_or(|prev| {
@@ -732,4 +750,59 @@ pub(super) fn waterfall_y_tick_count(plot_height: f32, em: f32) -> usize {
             .floor()
             .clamp(3.0_f32, 10.0_f32),
     ))
+}
+
+fn sg_plot_interaction_mode(
+    plot_area: egui::Rect,
+    x_limits: (f64, f64),
+    roi_interaction: &SgRoiInteraction,
+    spectrogram_manager: &SpectrogramManager,
+    ui: &egui::Ui,
+) -> PlotInteractionMode {
+    if roi_interaction.is_active() || ui.input(|inp| inp.modifiers.shift) {
+        return PlotInteractionMode::Select;
+    }
+    let (x_lo, x_hi) = x_limits;
+    if plot_area.width() <= 1.0_f32
+        || plot_area.height() <= 1.0_f32
+        || (x_hi - x_lo).abs() <= f64::EPSILON
+    {
+        return PlotInteractionMode::Pan;
+    }
+
+    let pointer = ui.input(|inp| {
+        if inp.pointer.primary_down() {
+            inp.pointer.press_origin().or_else(|| inp.pointer.hover_pos())
+        } else {
+            inp.pointer.hover_pos()
+        }
+    });
+    let Some(pos) = pointer else {
+        return PlotInteractionMode::Pan;
+    };
+    if !plot_area.contains(pos) {
+        return PlotInteractionMode::Pan;
+    }
+
+    let x_to_px = |x: f64| -> f32 {
+        let frac = ((x - x_lo) / (x_hi - x_lo)).clamp(-4.0_f64, 5.0_f64);
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "Screen-pixel coordinate clamped to a small multiple of widget width"
+        )]
+        let offset = (frac * f64::from(plot_area.width())) as f32;
+        plot_area.left() + offset
+    };
+    if hit_test_sg_rois(
+        &spectrogram_manager.roi_registry,
+        roi_interaction,
+        &x_to_px,
+        pos.x,
+    )
+    .is_some()
+    {
+        PlotInteractionMode::Select
+    } else {
+        PlotInteractionMode::Pan
+    }
 }

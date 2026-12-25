@@ -438,7 +438,7 @@ impl SnipWindow {
 
     fn render_preview(&mut self, ui: &mut egui::Ui) {
         if let Some(plot) = &mut self.plot {
-            drop(plot.show(ui));
+            drop(luracs_egui_kit::widgets::show_plot_1d(ui, plot));
         } else if let Some(preview) = &self.preview {
             let cont_sum: f64 = preview.continuum.iter().sum();
             Text::new(format!(

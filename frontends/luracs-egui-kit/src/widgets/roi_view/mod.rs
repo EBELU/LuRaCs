@@ -51,6 +51,44 @@ impl fmt::Debug for RoiOverlayInput<'_> {
     }
 }
 
+/// Returns `true` when M1 dragging should be reserved for ROI creation/editing rather than
+/// panning the underlying `rsplot::Plot1D` canvas.
+#[must_use]
+pub fn should_suppress_plot_pan(
+    ui: &Ui,
+    plot_area: Rect,
+    roi_manager: &RoiManager,
+    owned_spectrum: Option<&str>,
+    view: &RoiViewState,
+    x_to_px: &dyn Fn(f64) -> f32,
+) -> bool {
+    if view.interaction.is_active() || ui.input(|inp| inp.modifiers.shift) {
+        return true;
+    }
+    if plot_area.width() <= 1.0_f32 || plot_area.height() <= 1.0_f32 {
+        return false;
+    }
+
+    let pointer = ui.input(|inp| {
+        if inp.pointer.primary_down() {
+            inp.pointer.press_origin().or_else(|| inp.pointer.hover_pos())
+        } else {
+            inp.pointer.hover_pos()
+        }
+    });
+    let Some(pos) = pointer else {
+        return false;
+    };
+    if !plot_area.contains(pos) {
+        return false;
+    }
+
+    let is_visible = |roi: &Roi| -> bool {
+        owned_spectrum.is_none_or(|owned| roi.owner_spectrum.as_deref() == Some(owned))
+    };
+    interaction::hit_test_rois(roi_manager.registry(), &is_visible, x_to_px, pos.x).is_some()
+}
+
 /// Draws and handles pointer interaction for all ROIs visible in `plot_area`.
 pub fn draw_rois(
     ui: &mut Ui,

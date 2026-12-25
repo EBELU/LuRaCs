@@ -446,8 +446,8 @@ impl SpectrogramScreen {
             waterfall_plot.set_graph_grid(false);
             waterfall_plot.set_show_colorbar(false);
 
-            bar_plot.set_interaction_mode(PlotInteractionMode::Select);
-            waterfall_plot.set_interaction_mode(PlotInteractionMode::Select);
+            bar_plot.set_interaction_mode(PlotInteractionMode::Pan);
+            waterfall_plot.set_interaction_mode(PlotInteractionMode::Pan);
             (Some(bar_plot), Some(waterfall_plot))
         });
 

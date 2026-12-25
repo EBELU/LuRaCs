@@ -285,7 +285,7 @@ impl SpectrogramRoisTab {
             }
         }
         ui.allocate_ui(egui::vec2(ui.available_width(), plot_h), |alloc_ui| {
-            plot.show(alloc_ui);
+            drop(luracs_egui_kit::widgets::show_plot_1d(alloc_ui, plot));
         });
     }
 
@@ -467,7 +467,7 @@ impl SpectrogramRoisTab {
             }
 
             ui.allocate_ui(egui::vec2(ui.available_width(), plot_h), |alloc_ui| {
-                plot.show(alloc_ui);
+                drop(luracs_egui_kit::widgets::show_plot_1d(alloc_ui, plot));
             });
         }
     }

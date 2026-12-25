@@ -95,7 +95,7 @@ impl RealTimeValuesTab {
             cps_plot.set_graph_y_label("CPS", YAxis::Left);
             cps_plot.plot_mut().x_inverted = true;
             cps_plot.set_x_min_pos(Some(0.0_f64));
-            cps_plot.set_interaction_mode(PlotInteractionMode::Select);
+            cps_plot.set_interaction_mode(PlotInteractionMode::Pan);
 
             let mut dr_plot = Plot1D::new(rs, 0x3002);
             apply_default_y_margins(&mut dr_plot);
@@ -104,7 +104,7 @@ impl RealTimeValuesTab {
             dr_plot.set_graph_y_label("Dose Rate [μSv/h]", YAxis::Left);
             dr_plot.plot_mut().x_inverted = true;
             dr_plot.set_x_min_pos(Some(0.0_f64));
-            dr_plot.set_interaction_mode(PlotInteractionMode::Select);
+            dr_plot.set_interaction_mode(PlotInteractionMode::Pan);
 
             cps_plot
                 .plot_mut()
@@ -388,7 +388,7 @@ fn draw_strip_plot(
         cache.fingerprint = Some(fingerprint);
     }
 
-    let response = plot.show(ui);
+    let response = luracs_egui_kit::widgets::show_plot_1d(ui, plot);
     draw_plot_legend(ui, response.transform.area, &cache.legend);
 }
 

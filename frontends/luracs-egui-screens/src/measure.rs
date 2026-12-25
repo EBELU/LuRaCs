@@ -1286,7 +1286,7 @@ fn draw_rate_plot(
         *cached_fp = Some(fp);
     }
 
-    plot.show(ui);
+    drop(luracs_egui_kit::widgets::show_plot_1d(ui, plot));
 }
 
 fn draw_spectrum_plot(
@@ -1334,7 +1334,7 @@ fn draw_spectrum_plot(
         *cached_fp = Some(fp);
     }
 
-    plot.show(ui);
+    drop(luracs_egui_kit::widgets::show_plot_1d(ui, plot));
 }
 
 fn draw_summary_quadrant(

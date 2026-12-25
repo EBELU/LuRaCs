@@ -7,6 +7,7 @@ pub mod icons;
 pub mod menu_bar;
 pub mod modals;
 mod plot_bounds;
+mod plot_export;
 mod plot_legend;
 mod plot_lines;
 pub mod roi_view;
@@ -34,8 +35,9 @@ pub use plot_bounds::{
     padded_histogram_y_bounds, padded_histogram_y_bounds_from_iter, padded_y_bounds,
     padded_y_bounds_from_iter,
 };
+pub use plot_export::{show_plot_1d, show_plot_1d_with_mode};
 pub use plot_legend::{LegendEntry, draw_plot_legend};
 pub use plot_lines::{VLine, add_vline};
-pub use roi_view::draw_rois;
+pub use roi_view::{draw_rois, should_suppress_plot_pan};
 pub use spectrum_bkg_options::{BkgOverlayOptions, BkgScaleMode, CachedBkgEval};
 pub use spectrum_plot::*;
