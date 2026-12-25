@@ -2,41 +2,30 @@
 
 use std::borrow::Cow;
 
-use ndarray::{Array1, Array2};
+use ndarray::Array1;
 use rayon::prelude::*;
 
-use super::csr::CsrMatrix;
+use super::csr::{CsrMatrix, SPARSE_CUTOFF};
 use super::ml_em::{FWHM_C, MlEmOptions, PARALLEL_ROW_THRESHOLD, ml_em};
 
-/// Build a sparse Gaussian response matrix.
-fn build_gaussian_response(axis: &[f64], sigma: &[f64], nsigma: f64) -> CsrMatrix {
-    CsrMatrix::from_dense(&build_gaussian_response_dense(axis, sigma, nsigma))
-}
-
-/// Build a row-normalized Gaussian response matrix.
+/// Build a row-normalized sparse Gaussian response matrix directly in CSR format
+/// without allocating an $O(N^2)$ dense intermediate matrix.
 ///
-/// Each row is centered on its corresponding axis value and truncated
-/// at `nsigma * sigma[i]`.
-fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Array2<f64> {
+/// Each row is centered on its corresponding axis value and truncated at `±nsigma * sigma[i]`.
+fn build_gaussian_response(axis: &[f64], sigma: &[f64], nsigma: f64) -> CsrMatrix {
     let n = axis.len();
     assert_eq!(sigma.len(), n, "sigma length must match axis length");
-
-    let mut matrix = Array2::<f64>::zeros((n, n));
-
     if n == 0 {
-        return matrix;
+        return CsrMatrix::from_dense(&ndarray::Array2::zeros((0, 0)));
     }
 
-    let fill_row = |row_idx: usize, row: &mut [f64]| {
+    let build_row = |row_idx: usize| -> (Vec<usize>, Vec<f64>) {
         let energy = axis.get(row_idx).copied().unwrap_or(0.0_f64);
         let width = sigma.get(row_idx).copied().unwrap_or(0.0_f64);
 
         // NOTE: A non-positive width collapses to a discrete delta (identity row).
         if width <= 0.0_f64 {
-            if let Some(diag) = row.get_mut(row_idx) {
-                *diag = 1.0_f64;
-            }
-            return;
+            return (vec![row_idx], vec![1.0_f64]);
         }
 
         let min = nsigma.mul_add(-width, energy);
@@ -46,45 +35,52 @@ fn build_gaussian_response_dense(axis: &[f64], sigma: &[f64], nsigma: f64) -> Ar
         // `±nsigma * sigma` Gaussian support in O(log n).
         let low = axis.partition_point(|&val| val < min);
         let high = axis.partition_point(|&val| val <= max);
-
         let Some(axis_win) = axis.get(low..high) else {
-            return;
+            return (vec![row_idx], vec![1.0_f64]);
         };
 
+        let inv_width = 1.0_f64 / width;
         let mut norm = 0.0_f64;
         for &value in axis_win {
-            let scaled = (value - energy) / width;
-            norm += (-0.5 * scaled * scaled).exp();
+            let scaled = (value - energy) * inv_width;
+            norm += (-0.5_f64 * scaled * scaled).exp();
         }
-
         if norm <= 0.0_f64 {
-            if let Some(diag) = row.get_mut(row_idx) {
-                *diag = 1.0_f64;
-            }
-            return;
+            return (vec![row_idx], vec![1.0_f64]);
         }
 
-        if let Some(row_win) = row.get_mut(low..high) {
-            for (cell, &value) in row_win.iter_mut().zip(axis_win.iter()) {
-                let scaled = (value - energy) / width;
-                *cell = (-0.5 * scaled * scaled).exp() / norm;
+        let inv_norm = 1.0_f64 / norm;
+        let mut row_idx_buf = Vec::with_capacity(axis_win.len());
+        let mut row_val_buf = Vec::with_capacity(axis_win.len());
+        for (offset, &value) in axis_win.iter().enumerate() {
+            let scaled = (value - energy) * inv_width;
+            let weight = (-0.5_f64 * scaled * scaled).exp() * inv_norm;
+            if weight.abs() > SPARSE_CUTOFF {
+                row_idx_buf.push(low.saturating_add(offset));
+                row_val_buf.push(weight);
             }
         }
+        (row_idx_buf, row_val_buf)
     };
 
-    if let Some(flat) = matrix.as_slice_mut() {
-        if n >= PARALLEL_ROW_THRESHOLD {
-            flat.par_chunks_mut(n)
-                .enumerate()
-                .for_each(|(row_idx, row)| fill_row(row_idx, row));
-        } else {
-            for (row_idx, row) in flat.chunks_mut(n).enumerate() {
-                fill_row(row_idx, row);
-            }
-        }
+    let rows: Vec<(Vec<usize>, Vec<f64>)> = if n >= PARALLEL_ROW_THRESHOLD {
+        (0..n).into_par_iter().map(build_row).collect()
+    } else {
+        (0..n).map(build_row).collect()
+    };
+
+    let total_nnz: usize = rows.iter().map(|(cols, _)| cols.len()).sum();
+    let mut offsets = Vec::with_capacity(n.saturating_add(1));
+    let mut indices = Vec::with_capacity(total_nnz);
+    let mut values = Vec::with_capacity(total_nnz);
+    offsets.push(0);
+    for (cols, vals) in rows {
+        indices.extend_from_slice(&cols);
+        values.extend_from_slice(&vals);
+        offsets.push(values.len());
     }
 
-    matrix
+    CsrMatrix::from_parts(offsets, indices, values, n)
 }
 
 #[inline]

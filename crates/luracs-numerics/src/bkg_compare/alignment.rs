@@ -1,5 +1,8 @@
 //! Anchor-window background scaling, affine energy resampling, and gain-drift alignment.
 
+use rslmfit::models::{Constant, Linear};
+use rslmfit::{Extrapolation, FixedCurve, Model, TrustRegionLm};
+
 use super::envelopes::mariscotti_significance;
 
 /// Result of affine energy gain-drift alignment of a background spectrum onto a foreground.
@@ -75,27 +78,32 @@ fn interpolate_at(x_prefix: &[f64], bg_prefix: &[f64], x_src: f64) -> f64 {
     }
 }
 
-fn resample_affine_inner(
+fn resample_affine_into(
     x: &[f64],
     bg: &[f64],
     gain_factor: f64,
     offset: f64,
     clamp_non_negative: bool,
-) -> Vec<f64> {
-    let n = x.len().min(bg.len());
+    out: &mut [f64],
+) {
+    let n = x.len().min(bg.len()).min(out.len());
     let bg_prefix = bg.get(..n).unwrap_or(bg);
+    let Some(out_prefix) = out.get_mut(..n) else {
+        return;
+    };
     if n < 2 || !gain_factor.is_finite() || gain_factor <= 0.0_f64 || !offset.is_finite() {
-        return bg_prefix.to_vec();
+        out_prefix.copy_from_slice(bg_prefix);
+        return;
     }
     let x_prefix = x.get(..n).unwrap_or(x);
     let x_min = x_prefix.first().copied().unwrap_or(0.0_f64);
     let x_max = x_prefix.last().copied().unwrap_or(0.0_f64);
     let inv_gain = 1.0_f64 / gain_factor;
-    let mut out = vec![0.0_f64; n];
 
-    for (&x_val, out_slot) in x_prefix.iter().zip(out.iter_mut()) {
+    for (&x_val, out_slot) in x_prefix.iter().zip(out_prefix.iter_mut()) {
         let x_src = (x_val - offset) * inv_gain;
         if x_src < x_min || x_src > x_max {
+            *out_slot = 0.0_f64;
             continue;
         }
         let val = interpolate_at(x_prefix, bg_prefix, x_src);
@@ -106,7 +114,6 @@ fn resample_affine_inner(
             scaled
         };
     }
-    out
 }
 
 /// Resamples a spectrum `bg` defined on axis `x` under an affine energy warp.
@@ -115,7 +122,10 @@ fn resample_affine_inner(
 /// interpolation scaled by `1 / gain_factor` to preserve integrated counts per unit energy.
 #[must_use]
 pub fn resample_affine_spectrum(x: &[f64], bg: &[f64], gain_factor: f64, offset: f64) -> Vec<f64> {
-    resample_affine_inner(x, bg, gain_factor, offset, true)
+    let n = x.len().min(bg.len());
+    let mut out = vec![0.0_f64; n];
+    resample_affine_into(x, bg, gain_factor, offset, true, &mut out);
+    out
 }
 
 fn warped_correlation(
@@ -125,11 +135,12 @@ fn warped_correlation(
     fg_norm: f64,
     gain: f64,
     off: f64,
+    warp_buf: &mut [f64],
 ) -> f64 {
-    let warped = resample_affine_inner(x_prefix, bg_hp, gain, off, false);
+    resample_affine_into(x_prefix, bg_hp, gain, off, false, warp_buf);
     let mut dot = 0.0_f64;
     let mut b_norm_sq = 0.0_f64;
-    for (&fg_val, &warp_val) in fg_hp.iter().zip(warped.iter()) {
+    for (&fg_val, &warp_val) in fg_hp.iter().zip(warp_buf.iter()) {
         dot = fg_val.mul_add(warp_val, dot);
         b_norm_sq = warp_val.mul_add(warp_val, b_norm_sq);
     }
@@ -147,16 +158,18 @@ fn coarse_gain_search(
     bg_hp: &[f64],
     fg_norm: f64,
     max_offset: f64,
+    warp_buf: &mut [f64],
 ) -> (f64, f64, f64) {
     let mut best_gain = 1.0_f64;
     let mut best_off = 0.0_f64;
-    let mut best_corr = warped_correlation(x_prefix, fg_hp, bg_hp, fg_norm, 1.0_f64, 0.0_f64);
+    let mut best_corr =
+        warped_correlation(x_prefix, fg_hp, bg_hp, fg_norm, 1.0_f64, 0.0_f64, warp_buf);
 
     for gi in -10_i32..=10_i32 {
         let gain = f64::from(gi).mul_add(0.005_f64, 1.0_f64);
         for oi in -6_i32..=6_i32 {
             let off = (f64::from(oi) / 6.0_f64) * max_offset;
-            let corr = warped_correlation(x_prefix, fg_hp, bg_hp, fg_norm, gain, off);
+            let corr = warped_correlation(x_prefix, fg_hp, bg_hp, fg_norm, gain, off, warp_buf);
             if corr > best_corr {
                 best_corr = corr;
                 best_gain = gain;
@@ -167,52 +180,101 @@ fn coarse_gain_search(
     (best_gain, best_off, best_corr)
 }
 
-fn refine_gain_search(
+/// Continuously refines `(gain_factor, offset)` to sub-channel precision using `rslmfit`'s
+/// monotone PCHIP [`FixedCurve`] composed with [`Model::warp_x`] and [`TrustRegionLm`].
+fn refine_gain_with_rslmfit(
     x_prefix: &[f64],
     fg_hp: &[f64],
     bg_hp: &[f64],
     fg_norm: f64,
     max_offset: f64,
     initial: (f64, f64, f64),
+    warp_buf: &mut [f64],
 ) -> (f64, f64, f64) {
-    let (mut best_gain, mut best_off, mut best_corr) = initial;
-    let mut dg = 0.0025_f64;
-    let mut doff = max_offset / 12.0_f64;
-    for _ in 0_i32..5_i32 {
-        let mut improved = false;
-        for &(step_gain, step_off) in &[
-            (dg, 0.0_f64),
-            (-dg, 0.0_f64),
-            (0.0_f64, doff),
-            (0.0_f64, -doff),
-            (dg, doff),
-            (-dg, -doff),
-            (dg, -doff),
-            (-dg, doff),
-        ] {
-            let gain = (best_gain + step_gain).clamp(0.95_f64, 1.05_f64);
-            let off = (best_off + step_off).clamp(-max_offset, max_offset);
-            let corr = warped_correlation(x_prefix, fg_hp, bg_hp, fg_norm, gain, off);
-            if corr > best_corr + 1e-6_f64 {
-                best_corr = corr;
-                best_gain = gain;
-                best_off = off;
-                improved = true;
-            }
-        }
-        if !improved {
-            dg *= 0.5_f64;
-            doff *= 0.5_f64;
-        }
+    let (init_gain, init_off, init_corr) = initial;
+    let Ok(curve) = FixedCurve::from_xy("bg_", x_prefix, bg_hp, Extrapolation::Zero) else {
+        return initial;
+    };
+    let scale = Constant::new("s_");
+    let warp = Linear::new("w_");
+    let Ok(warped) = Model::leaf(curve).warp_x(Model::leaf(warp.clone())) else {
+        return initial;
+    };
+    let model = std::ops::Mul::mul(Model::leaf(scale.clone()), warped);
+    let Ok(mut params) = model.make_params() else {
+        return initial;
+    };
+
+    let inv_gain_init = 1.0_f64 / init_gain;
+    let inv_gain_lo = 1.0_f64 / 1.05_f64;
+    let inv_gain_hi = 1.0_f64 / 0.95_f64;
+    let intercept_bound = max_offset * inv_gain_hi;
+    let init_intercept = (-init_off * inv_gain_init).clamp(-intercept_bound, intercept_bound);
+
+    let bg_norm = bg_hp.iter().map(|val| val * val).sum::<f64>().sqrt();
+    let init_scale = if bg_norm > 1e-12_f64 {
+        (fg_norm / bg_norm).max(1e-6_f64)
+    } else {
+        1.0_f64
+    };
+
+    if params
+        .set(scale.c0(), init_scale)
+        .and_then(|param| param.min(0.0_f64))
+        .is_err()
+        || params
+            .set(warp.slope(), inv_gain_init.clamp(inv_gain_lo, inv_gain_hi))
+            .and_then(|param| param.bounds(inv_gain_lo, inv_gain_hi))
+            .is_err()
+        || params
+            .set(warp.intercept(), init_intercept)
+            .and_then(|param| param.bounds(-intercept_bound, intercept_bound))
+            .is_err()
+    {
+        return initial;
     }
-    (best_gain, best_off, best_corr)
+
+    let solver = TrustRegionLm::default()
+        .with_max_iter(25)
+        .with_tolerances(1e-7_f64, 1e-7_f64, 1e-7_f64);
+    let Ok(report) = model.fit(&params, x_prefix, fg_hp).solver(solver).run() else {
+        return initial;
+    };
+    let Ok(slope) = report.value(warp.slope()) else {
+        return initial;
+    };
+    let Ok(intercept) = report.value(warp.intercept()) else {
+        return initial;
+    };
+    if !slope.is_finite() || slope <= 0.0_f64 || !intercept.is_finite() {
+        return initial;
+    }
+
+    let refined_gain = (1.0_f64 / slope).clamp(0.95_f64, 1.05_f64);
+    let refined_off = (-intercept * refined_gain).clamp(-max_offset, max_offset);
+    let refined_corr = warped_correlation(
+        x_prefix,
+        fg_hp,
+        bg_hp,
+        fg_norm,
+        refined_gain,
+        refined_off,
+        warp_buf,
+    );
+    if refined_corr > init_corr {
+        (refined_gain, refined_off, refined_corr)
+    } else {
+        initial
+    }
 }
 
 /// Estimates a bounded affine gain/offset drift between `bg` and `fg` and returns the
 /// aligned background spectrum.
 ///
 /// Searches `gain_factor` within `[0.95, 1.05]` and `offset` within `±3%` of span by
-/// maximizing normalized cross-correlation of Mariscotti high-pass filtered spectra.
+/// maximizing normalized cross-correlation of Mariscotti high-pass filtered spectra, then
+/// refines `(gain_factor, offset)` continuously via `rslmfit`'s PCHIP [`FixedCurve`] and
+/// [`Model::warp_x`].
 /// Designed to cancel scintillator temperature-induced gain drift (e.g. $^{40}\text{K}$
 /// 1461 keV dipole artifacts) before background overlay or subtraction.
 #[must_use]
@@ -249,9 +311,17 @@ pub fn align_background_gain(x: &[f64], fg: &[f64], bg: &[f64]) -> GainDriftAlig
     let span = (x_last - x_first).abs().max(1.0_f64);
     let max_offset = (0.025_f64 * span).min(30.0_f64);
 
-    let coarse = coarse_gain_search(x_prefix, &fg_hp, &bg_hp, fg_norm, max_offset);
-    let (best_gain, best_off, best_corr) =
-        refine_gain_search(x_prefix, &fg_hp, &bg_hp, fg_norm, max_offset, coarse);
+    let mut warp_buf = vec![0.0_f64; n];
+    let coarse = coarse_gain_search(x_prefix, &fg_hp, &bg_hp, fg_norm, max_offset, &mut warp_buf);
+    let (best_gain, best_off, best_corr) = refine_gain_with_rslmfit(
+        x_prefix,
+        &fg_hp,
+        &bg_hp,
+        fg_norm,
+        max_offset,
+        coarse,
+        &mut warp_buf,
+    );
 
     let aligned_bg = resample_affine_spectrum(x_prefix, bg_prefix, best_gain, best_off);
     GainDriftAlignment {
