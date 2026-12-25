@@ -7,14 +7,21 @@
 //! bearer directly from the Linux kernel without requiring elevated privileges or disturbing
 //! `bluetoothd`.
 
+use core::ffi::{c_int, c_void};
 use std::collections::{HashSet, VecDeque};
 use std::io;
-use std::os::fd::{AsRawFd as _, FromRawFd as _, OwnedFd};
+use std::os::fd::{AsRawFd as _, OwnedFd};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use btleplug::api::AddressType;
+use rustix::io::Errno;
+use rustix::net::addr::{SocketAddrArg, SocketAddrLen, SocketAddrOpaque};
+use rustix::net::{
+    AddressFamily, RecvFlags, SendFlags, Shutdown, SocketFlags, SocketType, bind, connect,
+    getpeername, recv, send, shutdown, socket_with, sockopt,
+};
 use tokio::io::unix::AsyncFd;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
@@ -44,10 +51,9 @@ const ATT_REQ_TIMEOUT: Duration = Duration::from_secs(5);
 const BDADDR_BREDR: u8 = 0x00;
 const BDADDR_LE_PUBLIC: u8 = 0x01;
 const BDADDR_LE_RANDOM: u8 = 0x02;
-const BT_SECURITY: libc::c_int = 4;
+const BT_SECURITY: c_int = 4;
 const BT_SECURITY_LOW: u8 = 1;
-const BTPROTO_L2CAP: libc::c_int = 0;
-const SOL_BLUETOOTH: libc::c_int = 274;
+const SOL_BLUETOOTH: c_int = 274;
 
 const GATT_CCCD_UUID16: u16 = 0x2902;
 const GATT_CHAR_DECL_UUID16: u16 = 0x2803;
@@ -87,7 +93,7 @@ struct LinuxAttPeripheral {
 
 #[repr(C)]
 struct SockAddrL2 {
-    l2_family: libc::sa_family_t,
+    l2_family: u16,
     l2_psm: u16,
     l2_bdaddr: [u8; 6],
     l2_cid: u16,
@@ -95,18 +101,36 @@ struct SockAddrL2 {
     _pad: u8,
 }
 
+#[expect(
+    unsafe_code,
+    reason = "Implements rustix::net::addr::SocketAddrArg for Linux #[repr(C)] struct sockaddr_l2"
+)]
+// SAFETY: `SockAddrL2` is `#[repr(C)]` matching Linux `struct sockaddr_l2` (14 bytes) with
+// `l2_family` at offset 0. `self` is readable for `size_of::<Self>()` bytes for the duration of `f`.
+unsafe impl SocketAddrArg for SockAddrL2 {
+    unsafe fn with_sockaddr<R>(
+        &self,
+        f: impl FnOnce(*const SocketAddrOpaque, SocketAddrLen) -> R,
+    ) -> R {
+        const LEN: SocketAddrLen = 14;
+        const {
+            assert!(
+                size_of::<Self>() == LEN as usize,
+                "SockAddrL2 must match 14-byte Linux struct sockaddr_l2"
+            );
+        }
+        f(core::ptr::from_ref(self).cast::<SocketAddrOpaque>(), LEN)
+    }
+}
+
 #[async_trait]
 impl BlePeripheralHandle for LinuxAttPeripheral {
-    #[expect(
-        unsafe_code,
-        reason = "Shuts down the raw Linux L2CAP ATT socket descriptor via libc::shutdown"
-    )]
     async fn disconnect(&self) {
         let fd_opt = self.fd.lock().await.take();
         if let Some(fd) = fd_opt.as_ref() {
-            // SAFETY: Valid owned socket descriptor; `SHUT_RDWR` wakes any parked reader/writer.
-            unsafe {
-                libc::shutdown(fd.as_raw_fd(), libc::SHUT_RDWR);
+            // Wake any parked reader/writer before aborting the background task.
+            if let Err(err) = shutdown(fd.get_ref(), Shutdown::Both) {
+                tracing::debug!(error = %err, "L2CAP ATT shutdown during disconnect");
             }
         }
         let task_opt = self.reader_task.lock().await.take();
@@ -161,18 +185,16 @@ const fn is_incoming_att_request(opcode: u8) -> bool {
 }
 
 const fn is_transient_connect_errno(raw_os_error: Option<i32>) -> bool {
-    matches!(
-        raw_os_error,
-        Some(
-            libc::EBUSY
-                | libc::EALREADY
-                | libc::ECONNABORTED
-                | libc::EAGAIN
-                | libc::ETIMEDOUT
-                | libc::ECONNRESET
-                | libc::EHOSTDOWN
-        )
-    )
+    let Some(code) = raw_os_error else {
+        return false;
+    };
+    code == Errno::BUSY.raw_os_error()
+        || code == Errno::ALREADY.raw_os_error()
+        || code == Errno::CONNABORTED.raw_os_error()
+        || code == Errno::AGAIN.raw_os_error()
+        || code == Errno::TIMEDOUT.raw_os_error()
+        || code == Errno::CONNRESET.raw_os_error()
+        || code == Errno::HOSTDOWN.raw_os_error()
 }
 
 fn parse_att_uuid(raw: &[u8]) -> Option<Uuid> {
@@ -250,10 +272,6 @@ fn parse_bdaddr_le(address: &str) -> Result<[u8; 6], LinkError> {
     Ok(out)
 }
 
-#[expect(
-    unsafe_code,
-    reason = "Reads sequenced ATT PDUs from the raw Linux L2CAP socket via libc::recv"
-)]
 async fn read_att_pdu(fd: &AsyncFd<OwnedFd>) -> Result<Vec<u8>, LinkError> {
     let mut buf = [0_u8; ATT_MAX_PDU_LEN];
     loop {
@@ -262,20 +280,9 @@ async fn read_att_pdu(fd: &AsyncFd<OwnedFd>) -> Result<Vec<u8>, LinkError> {
             .await
             .map_err(|err| LinkError::Disconnected(format!("ATT poll readable failed: {err}")))?;
         match guard.try_io(|inner| {
-            // SAFETY: `inner` owns a valid open `SOCK_SEQPACKET` descriptor and `buf` is valid writable storage.
-            let n = unsafe {
-                libc::recv(
-                    inner.as_raw_fd(),
-                    buf.as_mut_ptr().cast::<libc::c_void>(),
-                    buf.len(),
-                    0,
-                )
-            };
-            if n < 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                usize::try_from(n).map_err(io::Error::other)
-            }
+            let (received, _total_len) =
+                recv(inner.get_ref(), &mut buf[..], RecvFlags::empty()).map_err(io::Error::from)?;
+            Ok(received)
         }) {
             Ok(Ok(0)) => {
                 return Err(LinkError::Disconnected(
@@ -300,10 +307,6 @@ async fn read_att_pdu(fd: &AsyncFd<OwnedFd>) -> Result<Vec<u8>, LinkError> {
     }
 }
 
-#[expect(
-    unsafe_code,
-    reason = "Writes sequenced ATT PDUs to the raw Linux L2CAP socket via libc::send"
-)]
 async fn write_att_pdu(
     fd: &AsyncFd<OwnedFd>,
     write_lock: &Mutex<()>,
@@ -316,20 +319,9 @@ async fn write_att_pdu(
             .await
             .map_err(|err| LinkError::Disconnected(format!("ATT poll writable failed: {err}")))?;
         match guard.try_io(|inner| {
-            // SAFETY: `inner` owns a valid open `SOCK_SEQPACKET` descriptor and `pkt` is valid readable storage.
-            let n = unsafe {
-                libc::send(
-                    inner.as_raw_fd(),
-                    pkt.as_ptr().cast::<libc::c_void>(),
-                    pkt.len(),
-                    libc::MSG_NOSIGNAL,
-                )
-            };
-            if n < 0 {
-                Err(io::Error::last_os_error())
-            } else {
-                Ok(())
-            }
+            send(inner.get_ref(), pkt, SendFlags::NOSIGNAL)
+                .map(|_written| ())
+                .map_err(io::Error::from)
         }) {
             Ok(Ok(())) => return Ok(()),
             Ok(Err(err)) => {
@@ -705,26 +697,58 @@ async fn establish_att_session(
 
 #[expect(
     unsafe_code,
-    reason = "Opens, binds, configures BT_SECURITY, and registers a Linux AF_BLUETOOTH L2CAP socket"
+    reason = "Calls Linux setsockopt(SOL_BLUETOOTH, BT_SECURITY) which rustix::net::sockopt does not wrap"
 )]
 #[cfg_attr(coverage_nightly, coverage(off))]
-fn create_bound_l2cap_socket(addr_len: libc::socklen_t) -> Result<AsyncFd<OwnedFd>, io::Error> {
-    // SAFETY: Standard Linux `socket()` syscall with validated constants.
-    let raw_fd = unsafe {
-        libc::socket(
-            libc::AF_BLUETOOTH,
-            libc::SOCK_SEQPACKET | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-            BTPROTO_L2CAP,
+fn set_bt_security_low(fd: &OwnedFd) -> io::Result<()> {
+    unsafe extern "C" {
+        fn setsockopt(
+            sockfd: c_int,
+            level: c_int,
+            optname: c_int,
+            optval: *const c_void,
+            optlen: u32,
+        ) -> c_int;
+    }
+
+    let sec = BtSecurity {
+        level: BT_SECURITY_LOW,
+        key_size: 0,
+    };
+    let sec_len = u32::try_from(size_of::<BtSecurity>()).map_err(io::Error::other)?;
+    // SAFETY: `fd` is a valid open `AF_BLUETOOTH` socket and `sec` is `#[repr(C)]` matching Linux
+    // `struct bt_security` (2 bytes) for `SOL_BLUETOOTH`/`BT_SECURITY`.
+    let sec_rc = unsafe {
+        setsockopt(
+            fd.as_raw_fd(),
+            SOL_BLUETOOTH,
+            BT_SECURITY,
+            (&raw const sec).cast::<c_void>(),
+            sec_len,
         )
     };
-    if raw_fd < 0_i32 {
+    if sec_rc < 0_i32 {
         return Err(io::Error::last_os_error());
     }
-    // SAFETY: `raw_fd` is a freshly created owned file descriptor.
-    let owned_fd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
+    Ok(())
+}
+
+#[expect(
+    unsafe_code,
+    reason = "Registers the owned non-blocking L2CAP socket with tokio::io::unix::AsyncFd::register"
+)]
+#[cfg_attr(coverage_nightly, coverage(off))]
+fn create_bound_l2cap_socket() -> Result<AsyncFd<OwnedFd>, io::Error> {
+    let owned_fd = socket_with(
+        AddressFamily::BLUETOOTH,
+        SocketType::SEQPACKET,
+        SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+        None,
+    )
+    .map_err(io::Error::from)?;
 
     let local = SockAddrL2 {
-        l2_family: libc::sa_family_t::try_from(libc::AF_BLUETOOTH).map_err(io::Error::other)?,
+        l2_family: AddressFamily::BLUETOOTH.as_raw(),
         l2_psm: 0,
         l2_bdaddr: [0_u8; 6],
         l2_cid: ATT_CID.to_le(),
@@ -732,115 +756,41 @@ fn create_bound_l2cap_socket(addr_len: libc::socklen_t) -> Result<AsyncFd<OwnedF
         _pad: 0,
     };
 
-    // SAFETY: `local` is `#[repr(C)]` matching Linux `struct sockaddr_l2` (14 bytes).
-    let bind_rc = unsafe {
-        libc::bind(
-            owned_fd.as_raw_fd(),
-            (&raw const local).cast::<libc::sockaddr>(),
-            addr_len,
-        )
-    };
-    if bind_rc < 0_i32 {
-        return Err(io::Error::last_os_error());
-    }
-
-    let sec = BtSecurity {
-        level: BT_SECURITY_LOW,
-        key_size: 0,
-    };
-    let sec_len = libc::socklen_t::try_from(size_of::<BtSecurity>()).map_err(io::Error::other)?;
-    // SAFETY: `sec` matches Linux `struct bt_security` (2 bytes).
-    let sec_rc = unsafe {
-        libc::setsockopt(
-            owned_fd.as_raw_fd(),
-            SOL_BLUETOOTH,
-            BT_SECURITY,
-            (&raw const sec).cast::<libc::c_void>(),
-            sec_len,
-        )
-    };
-    if sec_rc < 0_i32 {
-        return Err(io::Error::last_os_error());
-    }
+    bind(&owned_fd, &local).map_err(io::Error::from)?;
+    set_bt_security_low(&owned_fd)?;
 
     // SAFETY: `owned_fd` is non-blocking and exclusively owned by `AsyncFd`.
     Ok(unsafe { AsyncFd::register(owned_fd) }?)
 }
 
-#[expect(
-    unsafe_code,
-    reason = "Polls non-blocking Linux L2CAP socket completion via getsockopt(SO_ERROR) and getpeername"
-)]
 #[cfg_attr(coverage_nightly, coverage(off))]
-async fn wait_l2cap_connected(
-    async_fd: AsyncFd<OwnedFd>,
-    addr_len: libc::socklen_t,
-) -> Result<AsyncFd<OwnedFd>, io::Error> {
+async fn wait_l2cap_connected(async_fd: AsyncFd<OwnedFd>) -> Result<AsyncFd<OwnedFd>, io::Error> {
     loop {
         let mut guard = async_fd.writable().await?;
-        let mut so_err: libc::c_int = 0;
-        let mut so_len =
-            libc::socklen_t::try_from(size_of::<libc::c_int>()).map_err(io::Error::other)?;
-        // SAFETY: `so_err` and `so_len` point to valid `c_int` / `socklen_t` stack storage.
-        let rc = unsafe {
-            libc::getsockopt(
-                async_fd.as_raw_fd(),
-                libc::SOL_SOCKET,
-                libc::SO_ERROR,
-                (&raw mut so_err).cast::<libc::c_void>(),
-                &raw mut so_len,
-            )
-        };
-        if rc < 0_i32 {
-            return Err(io::Error::last_os_error());
-        }
-        if so_err != 0_i32 {
-            return Err(io::Error::from_raw_os_error(so_err));
+        let pending_err = sockopt::socket_error(async_fd.get_ref()).map_err(io::Error::from)?;
+        if let Err(so_err) = pending_err {
+            return Err(io::Error::from(so_err));
         }
 
-        let mut peer = SockAddrL2 {
-            l2_family: 0,
-            l2_psm: 0,
-            l2_bdaddr: [0_u8; 6],
-            l2_cid: 0,
-            l2_bdaddr_type: 0,
-            _pad: 0,
-        };
-        let mut peer_len = addr_len;
-        // SAFETY: `peer` and `peer_len` point to valid `SockAddrL2` storage.
-        let peer_rc = unsafe {
-            libc::getpeername(
-                async_fd.as_raw_fd(),
-                (&raw mut peer).cast::<libc::sockaddr>(),
-                &raw mut peer_len,
-            )
-        };
-        if peer_rc == 0_i32 {
-            return Ok(async_fd);
+        match getpeername(async_fd.get_ref()) {
+            Ok(_) => return Ok(async_fd),
+            Err(Errno::NOTCONN) => {
+                guard.clear_ready();
+            }
+            Err(peer_err) => return Err(io::Error::from(peer_err)),
         }
-        let peer_err = io::Error::last_os_error();
-        if peer_err.raw_os_error() == Some(libc::ENOTCONN) {
-            guard.clear_ready();
-            continue;
-        }
-        return Err(peer_err);
     }
 }
 
-#[expect(
-    unsafe_code,
-    reason = "Initiates non-blocking Linux L2CAP ATT connect() on AF_BLUETOOTH socket"
-)]
 #[cfg_attr(coverage_nightly, coverage(off))]
 async fn open_l2cap_att_socket_once(
     bdaddr_le: [u8; 6],
     bdaddr_type: u8,
 ) -> Result<AsyncFd<OwnedFd>, io::Error> {
-    let addr_len = libc::socklen_t::try_from(size_of::<SockAddrL2>()).map_err(io::Error::other)?;
-    let async_fd = create_bound_l2cap_socket(addr_len)?;
+    let async_fd = create_bound_l2cap_socket()?;
 
     let remote = SockAddrL2 {
-        l2_family: libc::sa_family_t::try_from(libc::AF_BLUETOOTH).map_err(io::Error::other)?,
+        l2_family: AddressFamily::BLUETOOTH.as_raw(),
         l2_psm: 0,
         l2_bdaddr: bdaddr_le,
         l2_cid: ATT_CID.to_le(),
@@ -848,24 +798,11 @@ async fn open_l2cap_att_socket_once(
         _pad: 0,
     };
 
-    // SAFETY: `remote` is `#[repr(C)]` matching Linux `struct sockaddr_l2` (14 bytes).
-    let conn_rc = unsafe {
-        libc::connect(
-            async_fd.as_raw_fd(),
-            (&raw const remote).cast::<libc::sockaddr>(),
-            addr_len,
-        )
-    };
-    if conn_rc == 0_i32 {
-        return Ok(async_fd);
+    match connect(async_fd.get_ref(), &remote) {
+        Ok(()) => Ok(async_fd),
+        Err(Errno::INPROGRESS | Errno::AGAIN) => wait_l2cap_connected(async_fd).await,
+        Err(err) => Err(io::Error::from(err)),
     }
-
-    let err = io::Error::last_os_error();
-    if !matches!(err.raw_os_error(), Some(libc::EINPROGRESS | libc::EAGAIN)) {
-        return Err(err);
-    }
-
-    wait_l2cap_connected(async_fd, addr_len).await
 }
 
 #[cfg_attr(coverage_nightly, coverage(off))]
@@ -965,24 +902,16 @@ mod tests {
 
     #[expect(
         unsafe_code,
-        reason = "Creates AF_UNIX SOCK_SEQPACKET test socketpair and wraps fds in OwnedFd/AsyncFd"
+        reason = "Registers test socketpair OwnedFds with tokio::io::unix::AsyncFd::register"
     )]
     fn seqpacket_pair() -> (AsyncFd<OwnedFd>, AsyncFd<OwnedFd>) {
-        let mut fds = [-1_i32; 2];
-        // SAFETY: `fds` points to a valid 2-element `i32` array; flags set nonblocking + cloexec.
-        let rc = unsafe {
-            libc::socketpair(
-                libc::AF_UNIX,
-                libc::SOCK_SEQPACKET | libc::SOCK_NONBLOCK | libc::SOCK_CLOEXEC,
-                0,
-                fds.as_mut_ptr(),
-            )
-        };
-        assert_eq!(rc, 0_i32, "socketpair failed");
-        // SAFETY: `socketpair` succeeded and initialized two owned file descriptors.
-        let left = unsafe { OwnedFd::from_raw_fd(fds[0]) };
-        // SAFETY: `socketpair` succeeded and initialized two owned file descriptors.
-        let right = unsafe { OwnedFd::from_raw_fd(fds[1]) };
+        let (left, right) = rustix::net::socketpair(
+            AddressFamily::UNIX,
+            SocketType::SEQPACKET,
+            SocketFlags::NONBLOCK | SocketFlags::CLOEXEC,
+            None,
+        )
+        .expect("socketpair failed");
         // SAFETY: `OwnedFd` exclusively owns the non-blocking socket descriptor for the lifetime of `AsyncFd`.
         let left_async = unsafe { AsyncFd::register(left) }.expect("AsyncFd left");
         // SAFETY: `OwnedFd` exclusively owns the non-blocking socket descriptor for the lifetime of `AsyncFd`.
@@ -990,28 +919,13 @@ mod tests {
         (left_async, right_async)
     }
 
-    #[expect(
-        unsafe_code,
-        reason = "Sends raw sequenced test packets over AF_UNIX SOCK_SEQPACKET via libc::send"
-    )]
     async fn raw_send(fd: &AsyncFd<OwnedFd>, pkt: &[u8]) {
         loop {
             let mut guard = fd.writable().await.expect("writable");
             match guard.try_io(|inner| {
-                // SAFETY: valid fd and slice pointer/length.
-                let n = unsafe {
-                    libc::send(
-                        inner.as_raw_fd(),
-                        pkt.as_ptr().cast::<libc::c_void>(),
-                        pkt.len(),
-                        libc::MSG_NOSIGNAL,
-                    )
-                };
-                if n < 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(())
-                }
+                send(inner.get_ref(), pkt, SendFlags::NOSIGNAL)
+                    .map(|_written| ())
+                    .map_err(io::Error::from)
             }) {
                 Ok(res) => {
                     res.expect("raw_send");
@@ -1022,29 +936,14 @@ mod tests {
         }
     }
 
-    #[expect(
-        unsafe_code,
-        reason = "Receives raw sequenced test packets over AF_UNIX SOCK_SEQPACKET via libc::recv"
-    )]
     async fn raw_recv(fd: &AsyncFd<OwnedFd>) -> Vec<u8> {
         let mut buf = [0_u8; 517];
         loop {
             let mut guard = fd.readable().await.expect("readable");
             match guard.try_io(|inner| {
-                // SAFETY: valid fd and mutable buffer pointer/length.
-                let n = unsafe {
-                    libc::recv(
-                        inner.as_raw_fd(),
-                        buf.as_mut_ptr().cast::<libc::c_void>(),
-                        buf.len(),
-                        0,
-                    )
-                };
-                if n < 0 {
-                    Err(io::Error::last_os_error())
-                } else {
-                    Ok(usize::try_from(n).expect("non-negative"))
-                }
+                let (received, _total_len) = recv(inner.get_ref(), &mut buf[..], RecvFlags::empty())
+                    .map_err(io::Error::from)?;
+                Ok(received)
             }) {
                 Ok(res) => {
                     let n = res.expect("raw_recv error");
@@ -1087,12 +986,22 @@ mod tests {
     #[test]
     fn transient_errno_includes_kernel_le_conn_timeout_and_rn487x_uuids_bypass_bluetoothd() {
         // Linux kernel `HCI_LE_CONN_TIMEOUT` is 2s (`ETIMEDOUT`), which must be retried.
-        assert!(is_transient_connect_errno(Some(libc::ETIMEDOUT)));
-        assert!(is_transient_connect_errno(Some(libc::ECONNRESET)));
-        assert!(is_transient_connect_errno(Some(libc::EHOSTDOWN)));
-        assert!(is_transient_connect_errno(Some(libc::EBUSY)));
-        assert!(!is_transient_connect_errno(Some(libc::EACCES)));
-        assert!(!is_transient_connect_errno(Some(libc::EINVAL)));
+        assert!(is_transient_connect_errno(Some(
+            Errno::TIMEDOUT.raw_os_error()
+        )));
+        assert!(is_transient_connect_errno(Some(
+            Errno::CONNRESET.raw_os_error()
+        )));
+        assert!(is_transient_connect_errno(Some(
+            Errno::HOSTDOWN.raw_os_error()
+        )));
+        assert!(is_transient_connect_errno(Some(Errno::BUSY.raw_os_error())));
+        assert!(!is_transient_connect_errno(Some(
+            Errno::ACCESS.raw_os_error()
+        )));
+        assert!(!is_transient_connect_errno(Some(
+            Errno::INVAL.raw_os_error()
+        )));
 
         // Microchip ISSC / RN487x Transparent UART characteristics bypass bluetoothd immediately.
         assert!(requires_direct_att_for_uuids(
