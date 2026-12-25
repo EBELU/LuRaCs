@@ -4,9 +4,9 @@ use craft_theme::{
     Variant,
     variant::{Emphasis, Tone},
 };
-use craft_ui_contract::contract::{Bind, Props as _, Show as _};
+use craft_ui_contract::contract::{Bind, Props as _, Show as _, ShowContainer as _};
 use craft_ui_widgets::buttons::Button;
-use craft_ui_widgets::choice::Checkbox;
+use craft_ui_widgets::choice::{Checkbox, Radio, RadioGroup};
 use craft_ui_widgets::display::Divider;
 use craft_ui_widgets::text::TextField;
 use eframe::egui::Ui;
@@ -225,6 +225,13 @@ fn render_nuclide_selector_row(
         if prioritized.contains(&id) {
             continue;
         }
+        let allowed_in_scope = draft.show_extended_nuclides
+            || NuclideLibrary::is_common_nuclide(id)
+            || nuclide_library.has_override(id)
+            || draft.selected_nuclide == Some(id);
+        if !allowed_in_scope {
+            continue;
+        }
         if !added_sep {
             nuclide_entries.push(craft_ui_contract::contract::Entry::separator());
             added_sep = true;
@@ -234,13 +241,31 @@ fn render_nuclide_selector_row(
             id.to_name(),
         ));
     }
-    let resp =
-        crate::widgets::CraftSelect::new("roi_edit_nuclide", &mut nuclide_choice, nuclide_entries)
+    let resp = ui
+        .vertical(|col_ui| {
+            let select_resp = crate::widgets::CraftSelect::new(
+                "roi_edit_nuclide",
+                &mut nuclide_choice,
+                nuclide_entries,
+            )
             .a11y_label("Nuclide")
             .searchable()
             .width(180.0_f32)
             .popup_width(220.0_f32)
-            .show(ui);
+            .show(col_ui);
+            RadioGroup::new(
+                "ROI nuclide scope",
+                Bind::bound(&mut draft.show_extended_nuclides),
+            )
+            .show(col_ui, |group_ui, _cx| {
+                group_ui.horizontal(|row_ui| {
+                    Radio::new(false).label("Common").show(row_ui);
+                    Radio::new(true).label("Extended").show(row_ui);
+                });
+            });
+            select_resp
+        })
+        .inner;
     if resp.changed() {
         match nuclide_choice {
             NuclideChoice::None => {

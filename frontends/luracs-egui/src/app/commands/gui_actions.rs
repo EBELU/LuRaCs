@@ -136,12 +136,22 @@ impl Gui {
             GuiAction::ExportLayouts(path) => self.export_layouts(&path),
             GuiAction::ImportLayouts(path) => self.import_layouts(&path),
             GuiAction::AutoSetIsotopicEmissions => {
-                let matches = self.spectrum_screen.match_nuclide_to_rois(
-                    core.spectrum_manager(),
-                    core.roi_manager(),
-                    30.0,
-                );
-                let message = format_match_result(&matches);
+                let message = if core
+                    .spectrum_manager()
+                    .nuclide_library
+                    .selected()
+                    .is_empty()
+                {
+                    "Select one or more nuclides in Isotopics before running Auto Set Emissions."
+                        .to_owned()
+                } else {
+                    let matches = self.spectrum_screen.match_nuclide_to_rois(
+                        core.spectrum_manager(),
+                        core.roi_manager(),
+                        30.0,
+                    );
+                    format_match_result(&matches)
+                };
                 self.modal_stack
                     .push(Modal::root(ModalKind::Info(InfoModal::new(
                         "Nuclide match",

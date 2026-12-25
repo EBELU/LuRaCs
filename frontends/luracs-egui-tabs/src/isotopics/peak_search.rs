@@ -102,14 +102,22 @@ impl IsotopicsTab {
             {
                 self.run_peak_search(spectrum_manager, roi_manager, settings, active_tab_spectrum);
             }
-            if Button::new("Auto Set Emissions")
-                .variant(Variant::SECONDARY)
-                .show(bar_ui)
-                .clicked()
-            {
-                self.gui_actions
-                    .push(luracs_egui_kit::GuiAction::AutoSetIsotopicEmissions);
-            }
+            let has_selected_nuclides = !spectrum_manager.nuclide_library.selected().is_empty();
+            bar_ui
+                .add_enabled_ui(has_selected_nuclides, |enabled_ui| {
+                    if Button::new("Auto Set Emissions")
+                        .variant(Variant::SECONDARY)
+                        .show(enabled_ui)
+                        .clicked()
+                    {
+                        self.gui_actions
+                            .push(luracs_egui_kit::GuiAction::AutoSetIsotopicEmissions);
+                    }
+                })
+                .response
+                .on_disabled_hover_text(
+                    "Select one or more nuclides in the Isotopics list first",
+                );
             if Button::new("View Derivatives")
                 .variant(Variant::SECONDARY)
                 .show(bar_ui)

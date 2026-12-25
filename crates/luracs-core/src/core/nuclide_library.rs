@@ -5,11 +5,23 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
+use std::sync::OnceLock;
 
 use iridium::{DataSource, DecayDb, EmissionFilter, EmissionKind, NuclideId, Uncertain};
 use luracs_domain::{Color, CustomNuclide, Emission, EmissionSummary, NuclideView, Roi};
 use luracs_io::{NuclideLoadError, load_nuclide_data};
 use thiserror::Error;
+
+/// Curated list of commonly measured industrial, calibration, NORM, and medical radionuclides.
+const COMMON_NUCLIDE_NAMES: &[&str] = &[
+    "Am-241", "Ba-133", "Co-57", "Co-60", "Cs-134", "Cs-137", "Eu-152", "Eu-154", "Gd-153",
+    "Ir-192", "Na-22", "Se-75", "K-40", "U-235", "U-238", "Th-232", "Th-234", "Pa-234m", "Ra-226",
+    "Pb-214", "Bi-214", "Pb-210", "Ra-228", "Ac-228", "Ra-224", "Pb-212", "Bi-212", "Tl-208",
+    "Rn-222", "F-18", "Ga-68", "Tc-99m", "Mo-99", "I-123", "I-125", "I-131", "In-111", "Ga-67",
+    "Lu-176", "Lu-177", "Sm-153", "Y-90", "Zr-89",
+];
+
+static COMMON_NUCLIDE_IDS: OnceLock<HashSet<NuclideId>> = OnceLock::new();
 
 /// Named decay series `(display_label, root_nuclide_name)`.
 ///
@@ -185,6 +197,17 @@ impl NuclideLibrary {
         }
     }
 
+    /// Returns the lazily parsed set of curated common radionuclide IDs.
+    #[must_use]
+    pub fn common_nuclide_ids() -> &'static HashSet<NuclideId> {
+        COMMON_NUCLIDE_IDS.get_or_init(|| {
+            COMMON_NUCLIDE_NAMES
+                .iter()
+                .filter_map(|name| NuclideId::from_name(name).ok())
+                .collect()
+        })
+    }
+
     /// Resolves a named decay chain dynamically via `iridium::DecayDb::all().decay_chain_with_isomers`.
     #[must_use]
     pub fn decay_chain_ids(&self, chain_name: &str) -> Option<Vec<NuclideId>> {
@@ -299,6 +322,12 @@ impl NuclideLibrary {
         self.get_nuclide(id)
     }
 
+    /// Returns `true` if `id` is present in the runtime custom override table.
+    #[must_use]
+    pub fn has_override(&self, id: NuclideId) -> bool {
+        self.overrides.contains_key(&id)
+    }
+
     fn insert_internal(&mut self, nuclide: CustomNuclide) -> NuclideLibraryResult<()> {
         let id = nuclide.nuclide;
         if self.overrides.contains_key(&id) {
@@ -306,6 +335,12 @@ impl NuclideLibrary {
         }
         self.overrides.insert(id, nuclide);
         Ok(())
+    }
+
+    /// Returns `true` if `id` is in the curated common radionuclides list ([`COMMON_NUCLIDE_NAMES`]).
+    #[must_use]
+    pub fn is_common_nuclide(id: NuclideId) -> bool {
+        Self::common_nuclide_ids().contains(&id)
     }
 
     /// Loads only `*.json` custom nuclide files under `nuclide_data_dir` without the embedded DB.
@@ -844,5 +879,28 @@ mod tests {
         custom.track_selected_nuclide(ann_nuclide.nuclide, false, Color::RED);
         assert!(!custom.selected().contains(&ann_nuclide.nuclide));
         assert_eq!(custom.drain_events().len(), 3);
+    }
+
+    #[test]
+    fn common_nuclide_list_parses_and_exists_in_embedded_db() {
+        let lib = NuclideLibrary::from_embedded_all();
+        let common = NuclideLibrary::common_nuclide_ids();
+        assert_eq!(common.len(), COMMON_NUCLIDE_NAMES.len());
+        assert_eq!(common.len(), 43);
+
+        for name in COMMON_NUCLIDE_NAMES {
+            let id = NuclideId::from_name(name).unwrap();
+            assert!(
+                NuclideLibrary::is_common_nuclide(id),
+                "{name} must be marked common"
+            );
+            assert!(
+                lib.get_nuclide(id).is_some(),
+                "{name} must exist in embedded DecayDb"
+            );
+        }
+
+        let extended_id = NuclideId::from_name("Ba-137m").unwrap();
+        assert!(!NuclideLibrary::is_common_nuclide(extended_id));
     }
 }

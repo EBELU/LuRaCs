@@ -260,7 +260,7 @@ fn isotopics_tab_kittest_filter_info_and_peak_search() {
 }
 
 #[test]
-fn row_item_filter() {
+fn common_scope_hides_extended_nuclides() {
     let lib = NuclideLibrary::from_embedded_all();
     let rows = [
         mk_test_nuclide_row("Am-241", DataSource::Ddep, 1.37e10_f64, true, true), // 0
@@ -276,7 +276,42 @@ fn row_item_filter() {
     ];
     let def = NuclideFilterOptions::default();
 
-    // Empty filter returns all
+    // Default Common scope hides extended nuclides (Ba-137m, Co-47) while keeping common ones and chains.
+    assert_eq!(filter_and_rank_rows(&rows, "", def, &lib), vec![0, 1, 4, 5]);
+    assert_eq!(
+        filter_and_rank_rows(&rows, "ba137m", def, &lib),
+        Vec::<usize>::new()
+    );
+
+    // Extended scope returns all rows.
+    let extended = NuclideFilterOptions {
+        scope: NuclideScope::Extended,
+        ..def
+    };
+    assert_eq!(filter_and_rank_rows(&rows, "", extended, &lib).len(), 6);
+}
+
+#[test]
+fn row_item_filter() {
+    let lib = NuclideLibrary::from_embedded_all();
+    let rows = [
+        mk_test_nuclide_row("Am-241", DataSource::Ddep, 1.37e10_f64, true, true), // 0
+        mk_test_nuclide_row("Cs-137", DataSource::Ddep, 9.47e8_f64, true, false), // 1
+        mk_test_nuclide_row("Ba-137m", DataSource::Ddep, 153.0_f64, true, false), // 2
+        mk_test_nuclide_row("Co-47", DataSource::Nubase, 0.05_f64, false, false), // 3
+        mk_test_nuclide_row("Co-60", DataSource::Ddep, 1.66e8_f64, true, false),  // 4
+        RowItem::Chain {
+            compact_lower: "th232chain".into(),
+            label: "🔗 Th-232 -- Chain".into(),
+            name: "Th-232 -- Chain".into(),
+        }, // 5
+    ];
+    let def = NuclideFilterOptions {
+        scope: NuclideScope::Extended,
+        ..NuclideFilterOptions::default()
+    };
+
+    // Empty filter in Extended scope returns all
     assert_eq!(filter_and_rank_rows(&rows, "", def, &lib).len(), 6);
 
     // Structured filters: DDEP only, no isomers, alpha only, min half-life >= 1 day
@@ -447,6 +482,7 @@ fn mk_test_nuclide_row(
         has_photons,
         has_xray: false,
         id,
+        is_common: NuclideLibrary::is_common_nuclide(id),
         source,
     }
 }
@@ -473,29 +509,64 @@ fn spectrum_with(fg: (Vec<f64>, f64), bg: Option<(Vec<f64>, f64)>) -> Spectrum {
 }
 
 fn verify_filter_info_and_emissions(harness: &mut Harness<'static, IsotopicsHarnessState>) {
-    // Initial render populates nuclide list
+    // Initial render populates nuclide list in Common scope by default.
     harness.run();
     assert!(!harness.state().0.all_rows.is_empty());
+    assert_eq!(harness.state().0.filter_options.scope, NuclideScope::Common);
+    let common_count = harness.state().0.filtered_rows.len();
+    assert!(common_count < harness.state().0.all_rows.len());
+
+    // Switching to Extended exposes the full library; switching back restores Common.
+    harness.get_by_label("Extended").click();
+    harness.run();
+    assert_eq!(
+        harness.state().0.filter_options.scope,
+        NuclideScope::Extended
+    );
+    assert!(harness.state().0.filtered_rows.len() > common_count);
+    harness.get_by_label("Common").click();
+    harness.run();
+    assert_eq!(harness.state().0.filter_options.scope, NuclideScope::Common);
+    assert_eq!(harness.state().0.filtered_rows.len(), common_count);
 
     // Filter to Cs-137 and select it for info display
     harness.state_mut().0.filter = "cs-137".into();
     harness.run();
     assert_ne!(harness.state().0.filtered_rows, Vec::<usize>::new());
-    if let Some(RowItem::Nuclide { id, .. }) = harness
+    let cs_id = harness
         .state()
         .0
         .filtered_rows
         .first()
         .and_then(|&idx| harness.state().0.all_rows.get(idx))
-        .cloned()
-    {
+        .and_then(|row| match row {
+            RowItem::Nuclide { id, .. } => Some(*id),
+            RowItem::Chain { .. } => None,
+        });
+    if let Some(id) = cs_id {
         harness.state_mut().0.selected_info = Some(id);
         harness.run();
         assert!(harness.state().0.cached_info_text.contains("Half-Life ="));
     }
 
-    // Auto Set Emissions
-    harness.get_by_label("Auto Set Emissions").click();
+    // Auto Set Emissions is disabled until at least one nuclide is selected.
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Auto Set Emissions")
+        .click();
+    harness.run();
+    assert!(harness.state().0.gui_actions.is_empty());
+
+    // Selecting a nuclide enables Auto Set Emissions.
+    let selected_id = cs_id.expect("Cs-137 should be present in Common scope");
+    harness
+        .state_mut()
+        .1
+        .nuclide_library
+        .track_selected_nuclide(selected_id, true, luracs_domain::Color::RED);
+    harness.run();
+    harness
+        .get_by_role_and_label(egui::accesskit::Role::Button, "Auto Set Emissions")
+        .click();
     harness.run();
     assert!(!harness.state().0.gui_actions.is_empty());
     assert!(matches!(

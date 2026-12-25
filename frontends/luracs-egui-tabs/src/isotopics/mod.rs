@@ -22,7 +22,9 @@ use luracs_egui_kit::layout::{ScrollMode, SizeSpec, Split};
 use luracs_egui_kit::theme_egui::FromEguiColor as _;
 
 pub use debug_view::DebugViewState;
-pub use filter::{MinHalfLifeFilter, NuclideFilterOptions, RadiationFilter, SourceFilter};
+pub use filter::{
+    MinHalfLifeFilter, NuclideFilterOptions, NuclideScope, RadiationFilter, SourceFilter,
+};
 
 use filter::{RowItem, filter_and_rank_rows};
 use info::nuclide_display_name;
@@ -153,6 +155,8 @@ impl IsotopicsTab {
                         has_photons,
                         has_xray,
                         id,
+                        is_common: NuclideLibrary::is_common_nuclide(id)
+                            || spectrum_manager.nuclide_library.has_override(id),
                         source,
                     },
                 ));
