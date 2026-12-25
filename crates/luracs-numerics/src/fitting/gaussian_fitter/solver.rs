@@ -12,7 +12,7 @@ use super::{
     DEFAULT_FIT_TOLERANCE, FitError, FitterResult, PeakFitOptions, RoiFitRequest, RoiRegions,
     region_dx,
 };
-use crate::fitting::fit_result::{BkgType, FitType, RoiWeighting};
+use crate::fitting::fit_result::{BkgType, RoiWeighting};
 
 struct RetrySolveInput<'data> {
     active_bounds: &'data [(f64, f64)],
@@ -174,7 +174,7 @@ impl SolverContext<'_> {
                 .scale_covar(self.options.scale_covar_chi2),
             self.cancel.as_ref(),
         );
-        if use_trf || self.options.fit_type == FitType::Hypermet {
+        if use_trf {
             builder
                 .solver(
                     Trf::default()

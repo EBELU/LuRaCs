@@ -4,7 +4,7 @@ use nalgebra::DMatrix;
 use rslmfit::models::{
     Bortel, CrystalBall, ErfcStep, Gaussian, Hypermet, Polynomial, Quadratic, Voigt,
 };
-use rslmfit::{FitReport, GaussOrder, Model};
+use rslmfit::{FitReport, GaussOrder, Model, ParamId};
 
 use super::continuum::pivoted_to_descending;
 use super::postprocess::sub_covariance;
@@ -30,6 +30,7 @@ pub(super) enum PeakHandle {
 
 pub(super) struct ComposedRoiModel {
     pub(super) continuum: ContinuumHandle,
+    pub(super) integrated_bins: bool,
     pub(super) model: Model<f64>,
     pub(super) peaks: Vec<PeakHandle>,
 }
@@ -84,6 +85,17 @@ impl ComposedRoiModel {
         let Some(mut model) = model else {
             return Err(FitError::EmptyBounds);
         };
+        let integrate_dx = bin_width.filter(|&dx| dx.is_finite() && dx > 0.0_f64);
+        let mut integrated_bins = if let Some(dx) = integrate_dx
+            && matches!(bkg_type, BkgType::None | BkgType::Linear)
+            && let Ok(integrated) = model.clone().integrate_bins(dx, GaussOrder::Five)
+        {
+            model = integrated;
+            true
+        } else {
+            false
+        };
+
         let continuum = match bkg_type {
             BkgType::None => ContinuumHandle::None,
             BkgType::Linear => {
@@ -105,19 +117,17 @@ impl ComposedRoiModel {
             }
         };
 
-        // Optional Baker & Cousins (1984) finite-bin-width Gauss-Legendre averaging:
-        // (1 / dx) * int_{x_i - dx/2}^{x_i + dx/2} f(x) dx preserves counts-per-bin units while
-        // eliminating Sheppard's dx^2 / 12 width inflation on narrow peaks.
-        if let Some(dx) = bin_width
-            && dx.is_finite()
-            && dx > 0.0_f64
+        if let Some(dx) = integrate_dx
+            && !integrated_bins
             && let Ok(integrated) = model.clone().integrate_bins(dx, GaussOrder::Five)
         {
             model = integrated;
+            integrated_bins = true;
         }
 
         Ok(Self {
             continuum,
+            integrated_bins,
             model,
             peaks,
         })
@@ -161,60 +171,51 @@ impl ComposedRoiModel {
 }
 
 impl PeakHandle {
-    pub(super) fn center_name(&self) -> String {
+    pub(super) fn center_name(&self) -> ParamId {
         match self {
-            Self::Gaussian(gauss) => gauss.center().as_str().to_owned(),
-            Self::Bortel(bortel) => bortel.center().as_str().to_owned(),
-            Self::Voigt(voigt) => voigt.center().as_str().to_owned(),
-            Self::CrystalBall(cb_model) => cb_model.center().as_str().to_owned(),
-            Self::Hypermet(hm_model) => hm_model.center().as_str().to_owned(),
+            Self::Gaussian(gauss) => gauss.center(),
+            Self::Bortel(bortel) => bortel.center(),
+            Self::Voigt(voigt) => voigt.center(),
+            Self::CrystalBall(cb_model) => cb_model.center(),
+            Self::Hypermet(hm_model) => hm_model.center(),
         }
     }
 
-    pub(super) fn param_names(&self) -> Vec<String> {
+    pub(super) fn param_names(&self) -> Vec<ParamId> {
         match self {
-            Self::Gaussian(gauss) => vec![
-                gauss.amplitude().as_str().to_owned(),
-                gauss.center().as_str().to_owned(),
-                gauss.sigma().as_str().to_owned(),
-            ],
+            Self::Gaussian(gauss) => vec![gauss.amplitude(), gauss.center(), gauss.sigma()],
             Self::Bortel(bortel) => vec![
-                bortel.area().as_str().to_owned(),
-                bortel.center().as_str().to_owned(),
-                bortel.sigma().as_str().to_owned(),
-                bortel.tau().as_str().to_owned(),
+                bortel.area(),
+                bortel.center(),
+                bortel.sigma(),
+                bortel.tau(),
             ],
-            Self::Voigt(voigt) => vec![
-                voigt.area().as_str().to_owned(),
-                voigt.center().as_str().to_owned(),
-                voigt.sigma().as_str().to_owned(),
-                voigt.gamma().as_str().to_owned(),
-            ],
+            Self::Voigt(voigt) => vec![voigt.area(), voigt.center(), voigt.sigma(), voigt.gamma()],
             Self::CrystalBall(cb_model) => vec![
-                cb_model.amplitude().as_str().to_owned(),
-                cb_model.center().as_str().to_owned(),
-                cb_model.sigma().as_str().to_owned(),
-                cb_model.alpha().as_str().to_owned(),
-                cb_model.n().as_str().to_owned(),
+                cb_model.amplitude(),
+                cb_model.center(),
+                cb_model.sigma(),
+                cb_model.alpha(),
+                cb_model.n(),
             ],
             Self::Hypermet(hm_model) => vec![
-                hm_model.area().as_str().to_owned(),
-                hm_model.center().as_str().to_owned(),
-                hm_model.sigma().as_str().to_owned(),
-                hm_model.tail_fraction().as_str().to_owned(),
-                hm_model.tau().as_str().to_owned(),
-                hm_model.step_amplitude().as_str().to_owned(),
+                hm_model.area(),
+                hm_model.center(),
+                hm_model.sigma(),
+                hm_model.tail_fraction(),
+                hm_model.tau(),
+                hm_model.step_amplitude(),
             ],
         }
     }
 
-    pub(super) fn sigma_name(&self) -> String {
+    pub(super) fn sigma_name(&self) -> ParamId {
         match self {
-            Self::Gaussian(gauss) => gauss.sigma().as_str().to_owned(),
-            Self::Bortel(bortel) => bortel.sigma().as_str().to_owned(),
-            Self::Voigt(voigt) => voigt.sigma().as_str().to_owned(),
-            Self::CrystalBall(cb_model) => cb_model.sigma().as_str().to_owned(),
-            Self::Hypermet(hm_model) => hm_model.sigma().as_str().to_owned(),
+            Self::Gaussian(gauss) => gauss.sigma(),
+            Self::Bortel(bortel) => bortel.sigma(),
+            Self::Voigt(voigt) => voigt.sigma(),
+            Self::CrystalBall(cb_model) => cb_model.sigma(),
+            Self::Hypermet(hm_model) => hm_model.sigma(),
         }
     }
 }
